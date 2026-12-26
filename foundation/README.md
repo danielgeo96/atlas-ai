@@ -55,6 +55,16 @@ Disable billing/automatic replenishment and check caps in the provider dashboard
 The application cannot guarantee future third-party pricing or detect all usage
 from other applications on the same account. Do not enable a paid account.
 
+### Live Groq checkpoint (owner-confirmed free account)
+The one-shot GitHub Actions smoke checks used synthetic text and a repository secret.
+GPT-OSS 20B returned a real response but did not satisfy the combined Hebrew/arithmetic
+assertion. GPT-OSS 120B passed: Hebrew response, expected arithmetic answer, usage
+tracking and rejection of a second request at the local one-request cap. Observed
+latency for that one successful call was 479 ms; 208 input and 55 output tokens.
+This does not establish broader answer quality, production latency or official quota.
+Routine CI still runs without provider secrets; the live workflow is gated to an
+explicitly named, one-time push. No live home or speech check has been performed.
+
 Groq Whisper STT and Azure Hebrew TTS are opt-in. The browser records only after
 a user presses the microphone, stops after 30 seconds, sends a bounded clip to Atlas,
 and shows its transcription for review. Speech synthesis sends text to Azure.
@@ -93,9 +103,9 @@ implemented by this prototype. Keep it private; do not share access token.
 |---|---|---|
 | T01 | Architecture | Documented |
 | T02 | Core API and simulator | Implemented, tested |
-| T03 | Live LLM | Groq/OpenRouter/Gemini/Cloudflare adapters, mocked tests; account verification pending |
+| T03 | Live LLM | Groq 120B live text smoke passed; 20B quality check failed; other accounts pending |
 | T04 | Usage | Local daily/monthly metrics, model/token info when supplied, export; official quotas pending |
-| T05 | Hebrew quality | Evaluation suite ready, live testing pending |
+| T05 | Hebrew quality | One real Hebrew/arithmetic check passed with 120B; broader evaluation pending |
 | T06 | Voice | STT/TTS adapters, push-to-talk and local energy VAD foreground conversation; full duplex, wake word and live audio validation pending |
 | T07 | Smart home | Mock and guarded REST adapter tested; actual home/entity verification pending |
 | T08 | Memory | Explicit CRUD, isolated profiles, session context, opt-in preference suggestions, response tone; no silent learning |
@@ -116,6 +126,6 @@ implemented by this prototype. Keep it private; do not share access token.
 ## Needed later from owner
 Pi model/RAM and OS, private provider accounts and keys, approved entities, microphone
 and voice preference, real audio samples, local network/TLS deployment choice.
-No hardware purchase, household deployment or actual external cloud calls made.
+No hardware purchase or household deployment. Two bounded Groq smoke calls made; no other providers or devices contacted.
 
 Extended configuration and profile privacy: see NEXT_INSTALL.md and .env.example. Back up each profile database separately.
