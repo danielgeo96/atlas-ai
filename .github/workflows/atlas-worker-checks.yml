@@ -1,0 +1,19 @@
+name: Atlas fallback Worker checks
+on:
+  pull_request:
+    paths:
+      - 'cloud-worker/**'
+      - '.github/workflows/atlas-worker-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --check cloud-worker/worker.mjs
+      - run: node --test cloud-worker/worker.test.mjs

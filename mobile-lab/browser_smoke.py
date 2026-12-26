@@ -3,7 +3,8 @@ from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
+import re
 
 ROOT=Path(__file__).resolve().parent.parent
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -14,7 +15,7 @@ try:
         page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        page.add_init_script("""window.fetch=async()=>({ok:true,json:async()=>({token:'fake-token'})});
+        page.add_init_script("""window.fallbackCalls=0;window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[]})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:'תשובת גיבוי',provider:'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
           window.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;this.bufferedAmount=0;window.socket=this;setTimeout(()=>this.onopen?.(),10)}
             send(s){let m=JSON.parse(s);if(m.setup){window.setup=m.setup;setTimeout(()=>this.onmessage?.({data:JSON.stringify({setupComplete:{}})}),10)}
               if(m.realtimeInput?.text){this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
@@ -22,17 +23,33 @@ try:
         page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
         page.locator("#password").fill("fake-password")
         page.locator("#textStart").click()
-        page.wait_for_function('window.setup && !document.getElementById("text").disabled')
+        expect(page.locator("#text")).to_be_enabled()
         assert "התאריך המקומי" in page.evaluate("window.setup.systemInstruction.parts[0].text")
         page.locator("#text").fill("מה נשמע?")
         page.locator("#send").click()
-        page.wait_for_function('document.getElementById("state").textContent==="מדבר"')
+        expect(page.locator("#state")).to_have_text("מדבר")
         page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{interrupted:true}})})")
         assert page.locator("#interruptions").inner_text()=="1"
         page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{turnComplete:true}})})")
         assert page.locator("#medianLatency").inner_text().endswith("ms")
         page.locator("#stop").click()
         assert page.locator("#start").is_enabled()
+        # No provider request without affirmative opt-in.
+        page.locator("#backupStart").click()
+        assert "לאשר" in page.locator("#error").inner_text()
+        assert page.evaluate("window.fallbackCalls")==0
+        page.locator("#allowFallback").check()
+        page.locator("#textStart").click()
+        expect(page.locator("#text")).to_be_enabled()
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({error:{code:429,status:'RESOURCE_EXHAUSTED'}})})")
+        expect(page.locator("#state")).to_have_text("מצב גיבוי")
+        page.locator("#text").fill("שאלה לגיבוי")
+        page.locator("#send").click()
+        expect(page.locator("#state")).to_have_text(re.compile("groq"))
+        assert page.evaluate("window.backupBody.text")=="שאלה לגיבוי"
+        assert page.evaluate("window.backupBody.history.length")==0
+        assert page.evaluate("window.fallbackCalls")==1
+        page.locator("#stop").click()
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth===window.innerWidth")
         browser.close()

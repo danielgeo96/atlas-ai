@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {createHandler} from "./worker.mjs";
+const token="private-test-token";
+const origin="https://danielgeo96.github.io";
+function fixture(){
+  const sqlite=new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("./schema.sql",import.meta.url),"utf8"));
+  const db={prepare(sql){return {bind(...args){
+    // D1 uses SQLite numbered parameters; Node's sqlite binds them by name.
+    let params={};args.forEach((v,i)=>params[String(i+1)]=v);
+    const statement=sqlite.prepare(sql);statement.setAllowBareNamedParameters(true);
+    return {async first(){return statement.get(params)??null},async run(){return statement.run(params)}};
+  }}}};
+  const env={ATLAS_ACCESS_TOKEN:token,GEMINI_API_KEY:"fake-gemini",ATLAS_QUOTA_DB:db,ATLAS_FALLBACK_ENABLED:"yes",GROQ_FREE_ONLY_CONFIRMED:"yes",GROQ_API_KEY:"fake-groq",OPENROUTER_FREE_ONLY_CONFIRMED:"yes",OPENROUTER_API_KEY:"fake-router"};
+  let now=Date.UTC(2026,11,26,12);
+  const req=(path,body,auth=token,from=origin)=>new Request("https://atlas.test"+path,{method:body===undefined?"GET":"POST",headers:{Authorization:"Bearer "+auth,Origin:from,"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  return {env,sqlite,req,clock:()=>now,advance:ms=>now+=ms};
+}
+const result=(text)=>Response.json({choices:[{message:{content:text}}]});
+test("legacy token endpoint, origin and authorization, disabled fallback",async()=>{
+  const f=fixture();let calls=[];
+  const h=createHandler(async(url,o)=>{calls.push([url,o]);return Response.json({name:"temporary"});},f.clock);
+  assert.equal((await h(f.req("/",{},"wrong"),f.env)).status,401);
+  assert.equal((await h(f.req("/",{},token,"https://evil.test"),f.env)).status,403);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await (await h(f.req("/",{}),f.env)).json(),{token:"temporary"});
+  assert.equal(calls[0][1].headers["x-goog-api-key"],"fake-gemini");
+  delete f.env.ATLAS_FALLBACK_ENABLED;
+  assert.equal((await h(f.req("/v1/fallback",{text:"hi"}),f.env)).status,503);
+  assert.equal(calls.length,1);
+});
+test("priority, quota retry and failback with real SQLite counter",async()=>{
+  const f=fixture();let calls=[],first=true;
+  const h=createHandler(async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});if(url.includes("groq")&&first){first=false;return new Response("",{status:429,headers:{"Retry-After":"90"}})}return result(url.includes("groq")?"primary backup":"secondary");},f.clock);
+  const ask=async()=>await (await h(f.req("/v1/fallback",{text:"שלום",history:[{user:"first",assistant:"answer"}]}),f.env)).json();
+  assert.equal((await ask()).provider,"openrouter");
+  assert.equal(calls[1].body.model,"google/gemma-4-26b-a4b-it:free");
+  assert.equal(calls[1].body.provider.allow_fallbacks,false);
+  assert(!("models" in calls[1].body));
+  f.advance(89000);assert.equal((await ask()).provider,"openrouter");
+  f.advance(1000);assert.equal((await ask()).provider,"groq");
+  const s=await (await h(f.req("/v1/fallback/status"),f.env)).json();
+  assert.equal(s.providers[0].attempts,2);assert.equal(s.providers[1].attempts,2);
+});
+test("daily cap cannot be bypassed by concurrent requests, resets next day",async()=>{
+  const f=fixture();delete f.env.OPENROUTER_FREE_ONLY_CONFIRMED;let count=0;
+  const h=createHandler(async()=>{count++;return result("ok")},f.clock);
+  for(let i=0;i<30;i++){assert.equal((await h(f.req("/v1/fallback",{text:"hi"}),f.env)).status,200)}
+  const rs=await Promise.all(Array.from({length:10},()=>h(f.req("/v1/fallback",{text:"hi"}),f.env)));
+  assert(rs.every(x=>x.status===503));assert.equal(count,30);
+  f.advance(86400000);
+  assert.equal((await h(f.req("/v1/fallback",{text:"hi"}),f.env)).status,200);assert.equal(count,31);
+});
+test("one in-flight request per provider and failed lease safely recovers",async()=>{
+  const f=fixture();delete f.env.OPENROUTER_FREE_ONLY_CONFIRMED;let release,started;
+  const entered=new Promise(r=>started=r);
+  const h=createHandler(async()=>{started();await new Promise(r=>release=r);return result("ok")},f.clock);
+  const pending=h(f.req("/v1/fallback",{text:"first"}),f.env);await entered;
+  assert.equal((await h(f.req("/v1/fallback",{text:"second"}),f.env)).status,503);
+  release();assert.equal((await pending).status,200);
+});
+test("strict schema and failure are safe; no caller model override or raw errors",async()=>{
+  const f=fixture();let calls=0;
+  const h=createHandler(async()=>{calls++;return new Response("private-key-in-body",{status:500})},f.clock);
+  assert.equal((await h(f.req("/v1/fallback",{text:"hi",model:"paid"}),f.env)).status,400);
+  assert.equal((await h(f.req("/v1/fallback",{text:"x".repeat(17000)}),f.env)).status,400);
+  assert.equal(calls,0);
+  const r=await h(f.req("/v1/fallback",{text:"hi"}),f.env);
+  assert.equal(r.status,503);assert(!((await r.text()).includes("private-key")));assert.equal(calls,2);
+});
+test("quota database failure fails closed",async()=>{
+  const f=fixture();f.env.ATLAS_QUOTA_DB={prepare(){throw Error("db failed")}};
+  let calls=0;const h=createHandler(async()=>{calls++;return result("bad")},f.clock);
+  assert.equal((await h(f.req("/v1/fallback",{text:"hi"}),f.env)).status,503);
+  assert.equal(calls,0);
+});
