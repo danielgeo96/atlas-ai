@@ -17,11 +17,11 @@ function row(parent,text,buttons=[]){const r=document.createElement('div');r.cla
 function msg(text){const p=document.createElement('div');p.className='message';p.textContent=text;$('chat').append(p);}
 function clear(id){$(id).replaceChildren();}
 function stopAudio(){playbackGeneration++;if(audio){audio.pause();audio=null;}if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null;}if(playbackDone){const done=playbackDone;playbackDone=null;done();}}
-async function speak(text){if(!config.tts)return;stopAudio();const generation=playbackGeneration;const blob=await call('/v1/voice/speak','POST',{text});if(generation!==playbackGeneration)return;audioUrl=URL.createObjectURL(blob);audio=new Audio(audioUrl);const ended=new Promise(resolve=>{playbackDone=resolve;audio.onended=stopAudio;audio.onerror=stopAudio;});try{await audio.play();await ended;}catch(e){stopAudio();throw e;}}
+async function speak(text,native){if(!config.tts&&!native)return;stopAudio();const generation=playbackGeneration;const blob=native?new Blob([Uint8Array.from(atob(native),c=>c.charCodeAt(0))],{type:"audio/wav"}):await call('/v1/voice/speak','POST',{text});if(generation!==playbackGeneration)return;audioUrl=URL.createObjectURL(blob);audio=new Audio(audioUrl);const ended=new Promise(resolve=>{playbackDone=resolve;audio.onended=stopAudio;audio.onerror=stopAudio;});try{await audio.play();await ended;}catch(e){stopAudio();throw e;}}
 async function refresh(){
   const [usage,devices,tasks,memories,reminders]=await Promise.all([config.admin?call('/v1/usage'):Promise.resolve({attempts:[]}),config.home_access?call('/v1/home'):Promise.resolve([]),call('/v1/tasks'),call('/v1/memories'),call('/v1/reminders')]);
   for(const id of ['usage','devices','tasks','memories','reminders'])clear(id);
-  for(const p of config.providers)row($('usage'),p.name+' · מכסה מקומית '+p.local_daily_limit);
+  for(const p of usage.providers||config.providers)row($('usage'),p.name+' · '+(p.local_daily_limit===null?'ללא מכסה יומית מקומית':'מכסה מקומית '+p.local_daily_limit)+' · '+(p.availability||'')+(p.next_retry_at?' · בדיקה מחדש '+new Date(p.next_retry_at).toLocaleTimeString('he-IL'):''));
   for(const a of usage.attempts)row($('usage'),a.provider+' · '+a.status+' · '+a.count+' בקשות'+(a.input_tokens!=null?' · '+a.input_tokens+' קלט / '+(a.output_tokens??0)+' פלט':''));
   for(const d of devices)row($('devices'),d.label+' · '+d.state,d.commands.map(a=>[labels[a]||a,async()=>{let r=await call('/v1/home/command','POST',{entity:d.id,action:a});if(r.status==='confirmation_required'){if(!confirm('לאשר '+(labels[a]||a)+' של '+d.label+'?'))return;r=await call('/v1/home/confirm','POST',{confirmation:r.confirmation});}if(r.status!=='verified')throw new Error('הפעולה לא אומתה');await refresh();}]));
   for(const t of tasks)row($('tasks'),(t.done?'✓ ':'')+t.text,[[t.done?'פתיחה':'בוצע',async()=>{await call('/v1/tasks/'+t.id,'PATCH',{done:!t.done});await refresh();}],['מחיקה',async()=>{await call('/v1/tasks/'+t.id,'DELETE');await refresh();}]]);
@@ -29,12 +29,12 @@ async function refresh(){
   for(const r of reminders)row($('reminders'),r.text+' · '+new Date(r.due).toLocaleString('he-IL')+(r.ack?' · בוצע':''),[['מחיקה',async()=>{await call('/v1/reminders/'+r.id,'DELETE');await refresh();}]]);
 }
 async function due(){const [items,notes]=await Promise.all([call('/v1/reminders/due'),call('/v1/notifications')]);clear('due');clear('notifications');for(const r of items)row($('due'),'🔔 '+r.text,[['אישור',async()=>{await call('/v1/reminders/'+r.id+'/ack','POST');await due();await refresh();}]]);for(const n of notes)row($('notifications'),n.text,[['סגירה',async()=>{await call('/v1/notifications/'+n.id+'/dismiss','POST');await due();}]]);}
-click('connect',async()=>{token=$('token').value;config=await call('/v1/status');$('token').value='';$('login').hidden=true;$('app').hidden=false;$('mode').textContent=config.profile+' · '+(config.mode==='simulation'?'סימולציה':'מודל מחובר');$('usageCard').hidden=!config.admin;$('homeCard').hidden=!config.home_access;const prefs=await call('/v1/preferences');$('tone').value=prefs.tone;$('learning').checked=prefs.learning;$('status').textContent=(config.home_simulated?'הבית החכם מדומה. ':'בית חכם מחובר. ')+'מכסות מקומיות בלבד.';$('mic').disabled=!config.stt||!navigator.mediaDevices||!window.MediaRecorder;$('continuous').disabled=$('mic').disabled||!config.tts||!(window.AudioContext||window.webkitAudioContext);$('voiceInfo').textContent=config.stt?'הקלטה עד 30 שניות; האודיו נשלח לספק שהוגדר.':'זיהוי קולי לא מוגדר; ניתן להקליד.';await refresh();await due();clearInterval(poll);poll=setInterval(()=>due().catch(error),3000);});
-async function sendText(text,active=()=>true){
+click('connect',async()=>{token=$('token').value;config=await call('/v1/status');$('token').value='';$('login').hidden=true;$('app').hidden=false;$('mode').textContent=config.profile+' · '+(config.mode==='simulation'?'סימולציה':'מודל מחובר');$('usageCard').hidden=!config.admin;$('homeCard').hidden=!config.home_access;const prefs=await call('/v1/preferences');$('tone').value=prefs.tone;$('learning').checked=prefs.learning;$('status').textContent=(config.home_simulated?'הבית החכם מדומה. ':'בית חכם מחובר. ')+'מכסות מקומיות בלבד.';$('mic').disabled=!config.stt||!navigator.mediaDevices||!window.MediaRecorder;$('continuous').disabled=$('mic').disabled||!(config.tts||config.native_voice)||!(window.AudioContext||window.webkitAudioContext);$('voiceInfo').textContent=config.stt?'הקלטה עד 30 שניות; האודיו נשלח לספק שהוגדר.':'זיהוי קולי לא מוגדר; ניתן להקליד.';await refresh();await due();clearInterval(poll);poll=setInterval(()=>due().catch(error),3000);});
+async function sendText(text,active=()=>true,voiceTurn=false){
  if(!text.trim()||busy)return;busy=true;$('send').disabled=true;
- try{msg('אתה: '+text);$('message').value='';const r=await call('/v1/chat','POST',{text,use_memory:$('useMemory').checked});if(!active())return;msg('Atlas: '+r.text);
+ try{msg('אתה: '+text);$('message').value='';const r=await call('/v1/chat','POST',{text,use_memory:$('useMemory').checked,voice_response:true});if(!active())return;msg((config.assistant_name||'אטלס')+': '+r.text);
  if(r.sources){for(const source of r.sources){const link=document.createElement('a');const u=new URL(source.url);if(u.protocol!=='https:'||u.username||u.password)continue;link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=source.title;const d=document.createElement('div');d.append(link);$('chat').append(d);}}
- await refresh();if(active())await speak(r.text);}finally{busy=false;$('send').disabled=false;}
+ await refresh();if(active()){const playback=speak(r.text,r.audio_wav_base64);if(voiceTurn)playback.catch(error);else await playback;}}finally{busy=false;$('send').disabled=false;}
 }
 click('send',()=>sendText($('message').value.trim()));
 click('saveTone',async()=>{await call('/v1/preferences','PUT',{tone:$('tone').value,learning:$('learning').checked});$('voiceInfo').textContent='סגנון התשובות נשמר.';});
@@ -47,16 +47,16 @@ click('mute',stopAudio);
 click('mic',async()=>{stopAudio();stream=await navigator.mediaDevices.getUserMedia({audio:true});try{recorder=new MediaRecorder(stream);chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);recorder.onstop=async()=>{clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());$('mic').disabled=true;$('stop').disabled=true;try{const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});chunks=[];const r=await call('/v1/voice/transcribe','POST',blob,blob.type);$('message').value=r.text;}catch(e){error(e);}finally{$('mic').disabled=false;}};recorder.start();$('mic').disabled=true;$('stop').disabled=false;timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},30000);}catch(e){stream.getTracks().forEach(t=>t.stop());throw e;}});
 click('stop',()=>{if(recorder?.state==='recording')recorder.stop();});
 
-// User-initiated, foreground, half-duplex voice conversation. Local VAD gates uploads.
+// Foreground voice prototype with local VAD and playback interruption.
 function endConversation(){
  const c=conversation;conversation=null;
  if(c){c.active=false;clearInterval(c.tick);clearTimeout(c.limit);if(c.rec?.state==='recording'){c.discard=true;c.rec.stop();}c.stream.getTracks().forEach(t=>t.stop());c.ctx.close().catch(()=>{});}
- stopAudio();$('endContinuous').disabled=true;$('continuous').disabled=!config?.stt||!config?.tts;$('mic').disabled=!config?.stt;
+ stopAudio();$('endContinuous').disabled=true;$('continuous').disabled=!config?.stt||!(config?.tts||config?.native_voice);$('mic').disabled=!config?.stt;
  $('voiceInfo').textContent='שיחה רציפה הסתיימה. המיקרופון סגור.';
 }
 async function startConversation(){
  if(conversation||busy||recorder?.state==='recording')return;
- if(!config?.stt||!config?.tts)throw new Error('זיהוי דיבור וקול חייבים להיות מופעלים');
+ if(!config?.stt||!(config?.tts||config?.native_voice))throw new Error('זיהוי דיבור וקול חייבים להיות מופעלים');
  $('continuous').disabled=true;$('mic').disabled=true;
  let ctx,media;
  try{
@@ -68,10 +68,11 @@ async function startConversation(){
   conversation=c;$('continuous').disabled=true;$('mic').disabled=true;$('endContinuous').disabled=false;$('voiceInfo').textContent='מקשיב — לאחר שתיקה אשלח את המשפט ואשמיע תשובה.';
   const data=new Float32Array(analyzer.fftSize);
   c.tick=setInterval(()=>{
-   if(!c.active||c.waiting||busy||audio)return;
+   if(!c.active||c.waiting||busy)return;
    analyzer.getFloatTimeDomainData(data);let power=0;for(const x of data)power+=x*x;
    const event=c.detector.sample(Math.sqrt(power/data.length),performance.now());
    if(event==='start'){
+    stopAudio();
     try{c.rec=new MediaRecorder(media);const parts=[];c.discard=false;
      c.rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
      c.rec.onstop=async()=>{
@@ -80,7 +81,7 @@ async function startConversation(){
        $('voiceInfo').textContent='מעבד משפט...';const blob=new Blob(parts,{type:c.rec.mimeType||'audio/webm'});
        if(blob.size>2000000)throw new Error('ההקלטה גדולה מדי');
        const r=await call('/v1/voice/transcribe','POST',blob,blob.type);
-       if(c.active&&r.text)await sendText(r.text,()=>c.active&&conversation===c);
+       if(c.active&&r.text)await sendText(r.text,()=>c.active&&conversation===c,true);
       }catch(e){if(c.active){error(e);endConversation();}}finally{c.rec=null;c.waiting=false;c.detector.reset();if(c.active)$('voiceInfo').textContent='מקשיב למשפט הבא...';}
      };c.rec.start();
     }catch(e){error(e);endConversation();}
