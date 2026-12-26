@@ -1,0 +1,29 @@
+name: Atlas authorized Groq STT smoke check
+on:
+  push:
+    branches:
+      - atlas-core-foundation
+    paths:
+      - '.github/workflows/atlas-groq-stt.yml'
+permissions:
+  contents: read
+jobs:
+  groq-stt:
+    if: github.repository == 'danielgeo96/atlas-ai' && github.event.head_commit.message == 'Run authorized free Groq STT smoke check' && github.run_attempt == 1
+    timeout-minutes: 8
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r foundation/requirements.txt
+      - name: Install synthetic speech fixture generator
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends espeak-ng
+      - name: One real Whisper transcription and local task check
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_FREE_ONLY_CONFIRMED: 'yes'
+        run: python -m foundation.checks.groq_stt_live
