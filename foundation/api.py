@@ -55,6 +55,10 @@ class Confirmation(BaseModel):
     confirmation: str = Field(max_length=100)
 
 
+class ShoppingItem(BaseModel):
+    text: str = Field(min_length=1,max_length=100)
+
+
 class Done(BaseModel):
     done: bool
 
@@ -260,6 +264,24 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     def delete_task(ident:str,profile:Profile=Depends(authorize)):
         state=profile.state
         if not state.delete_task(ident): raise HTTPException(404,"Not found")
+        return {"deleted":True}
+
+    @app.get('/v1/shopping',dependencies=protected)
+    def shopping(profile:Profile=Depends(authorize)): return profile.state.shopping()
+
+    @app.post('/v1/shopping',dependencies=protected)
+    def add_shopping(body:ShoppingItem,profile:Profile=Depends(authorize)):
+        try:return profile.state.add_shopping(body.text)
+        except ValueError:raise HTTPException(422,"Invalid shopping item or full list") from None
+
+    @app.patch('/v1/shopping/{ident}',dependencies=protected)
+    def finish_shopping(ident:str,body:Done,profile:Profile=Depends(authorize)):
+        if not profile.state.finish_shopping(ident,body.done):raise HTTPException(404,"Not found")
+        return {"updated":True}
+
+    @app.delete('/v1/shopping/{ident}',dependencies=protected)
+    def delete_shopping(ident:str,profile:Profile=Depends(authorize)):
+        if not profile.state.delete_shopping(ident):raise HTTPException(404,"Not found")
         return {"deleted":True}
 
     @app.get('/v1/reminders',dependencies=protected)
