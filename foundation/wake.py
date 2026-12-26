@@ -66,5 +66,9 @@ class WakeSession:
         for phrase in self.config.phrases:
             if q==phrase or q.startswith(phrase+" "):
                 self.until=self.clock()+self.config.idle_seconds
-                return "wake",q[len(phrase):].strip()
+                # Match normalized words, but pass the original remainder so
+                # times (08:30), decimals, names and punctuation survive.
+                words=list(re.finditer(r"\w+",text))
+                end=words[len(phrase.split())-1].end()
+                return "wake",text[end:].lstrip(" \t\r\n,.:;!?־-")
         return "ignore",""
