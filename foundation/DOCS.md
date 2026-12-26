@@ -84,3 +84,15 @@ produce a native WAV for this replay button.
 These are controlled local patterns, not arbitrary model-generated execution.
 Exact time input uses 24-hour format, and ambiguous daylight-saving times are
 rejected. Task or memory deletion requires an unambiguous exact match.
+
+## Voice-controlled lights (off by default)
+
+After successful read-only verification, the owner may separately enable
+`home_writes_confirmed` and `home_voice_writes_confirmed`. Set
+`voice_commands` only for an actual, reviewed **light** entity, e.g.
+`{"id":"light.example","label":"אור בסלון","commands":["on","off"],"voice_commands":["on","off"]}`.
+Exact local Hebrew commands can then turn that one light on/off, with a
+verified state read-back. All general UI writes still require one-use confirmation.
+Covers, switch-controlled heaters, doors, locks and other domains cannot opt
+into this exception. An unauthenticated voice or restricted profile without
+home access cannot execute the action. No physical device is enabled yet.
