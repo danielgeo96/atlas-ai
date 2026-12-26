@@ -91,3 +91,18 @@ class Streaming(unittest.TestCase):
             self.assertTrue(heard);self.assertEqual(played,[b"\x00\x01"])
             self.assertEqual(answer,{"text":"שלום"})
             with self.assertRaises(ValueError):SatelliteClient("http://192.168.1.1","x"*40,c)
+
+    def test_offline_speech_stdin_and_resample(self):
+        import io
+        import wave
+        from types import SimpleNamespace
+        from foundation.local_tts import OfflineSpeech
+        d=Path(self.tmp.name);exe=d/"espeak-ng";exe.write_text("");exe.chmod(0o700)
+        data=io.BytesIO()
+        with wave.open(data,"wb") as w:
+            w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b"\x00\x01"*160)
+        def run(args,**kw):
+            self.assertEqual(kw["input"],"שלום".encode())
+            self.assertIn("--stdin",args)
+            return SimpleNamespace(stdout=data.getvalue())
+        self.assertEqual(len(OfflineSpeech(exe,runner=run)("שלום")),480)
