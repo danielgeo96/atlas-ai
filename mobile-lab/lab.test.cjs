@@ -41,3 +41,16 @@ sandbox.applyPersonalCommand(demo,'תזכיר לי בעוד 1 דקה לצאת',1
 assert(![...storage.values()].some(v=>String(v).includes('חלב')));
 assert.equal(sandbox.newPersonalDemo().shopping.length,0);
 console.log('Local organizer: shopping, tasks, memory, reminders and isolation passed');
+
+const hd=sandbox.newHomeDemo();
+assert(sandbox.applyHomeDemo(hd,'בבקשה תדליק את התאורה בסלון').includes('הדלקתי'));
+assert.equal(hd[0].state,'on');
+assert(sandbox.applyHomeDemo(hd,'האם האור בסלון דולק?').includes('דולק'));
+assert(sandbox.applyHomeDemo(hd,'תוכל לכבות את האור בסלון בבקשה').includes('כיביתי'));
+assert.equal(hd[0].state,'off');
+assert(sandbox.applyHomeDemo(hd,'תפתח את תריס המרפסת').includes('פתחתי'));
+assert.equal(hd[2].state,'open');
+assert(sandbox.applyHomeDemo(hd,'תדליק את האח החשמלי').includes('אישור'));
+assert.equal(hd[3].state,'off');
+sandbox.applyHomeDemo(hd,'תדליק אור בסלון וגם במטבח');assert.equal(hd[0].state,'off');assert.equal(hd[1].state,'off');
+console.log('Smart home demo: exact aliases, state, blocked sensitive actions and compound commands passed');
