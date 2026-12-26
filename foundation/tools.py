@@ -45,7 +45,14 @@ def local_intent(text,state,home,zone):
         for prefix,action in actions.items():
             if q in tuple(prefix+middle+alias for middle in (" "," את ") for alias in aliases):
                 # Do not generate a confirmation token that cannot be shown in speech.
-                if d.sensitive or not home.simulated: return "הפעולה דורשת שימוש במסך הבקרה ואישור מתאים."
+                if not home.simulated:
+                    if action not in d.voice_commands:return "הפעולה דורשת שימוש במסך הבקרה ואישור מתאים."
+                    try:
+                        r=home.voice_command(d.id,action)
+                        if r["status"]=="verified":return ("הדלקתי" if action=="on" else "כיביתי")+" את "+d.label+"."
+                        return "שלחתי בקשה, אבל מצב המכשיר לא אומת."
+                    except HomeError:return "לא ניתן לבצע את הפעולה."
+                if d.sensitive:return "הפעולה דורשת שימוש במסך הבקרה ואישור מתאים."
                 try:
                     r=home.command(d.id,action)
                     return "בסימולציה: הפעולה אושרה." if r["status"]=="verified" else "הפעולה לא אומתה."
