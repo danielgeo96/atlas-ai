@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 
 def main():
@@ -45,7 +45,7 @@ def main():
                 page.locator("#send").click()
                 page.locator("#reminders").get_by_text("טיימר: תה",exact=False).wait_for(timeout=10000)
                 page.locator("#clearContext").click()
-                assert page.locator("#chat").inner_text()==""
+                expect(page.locator("#chat")).to_be_empty(timeout=10000)
                 page.locator("#memoryLabel").fill("פרט")
                 page.locator("#memoryText").fill("בדיקה")
                 page.locator("#addMemory").click()
