@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const {TurnDetector}=require('../web/vad.js');
+let d=new TurnDetector();
+assert.equal(d.sample(.001,0),null);
+assert.equal(d.sample(.09,50),null);
+assert.equal(d.sample(.09,100),'start');
+assert.equal(d.sample(.09,450),null);
+assert.equal(d.sample(.001,800),null);
+assert.equal(d.sample(.001,1400),'end');
+d=new TurnDetector();
+d.sample(.08,0);d.sample(.08,50);
+assert.equal(d.sample(.001,1000),'discard');
+d=new TurnDetector({maxMs:1000});
+d.sample(.08,0);d.sample(.08,50);
+assert.equal(d.sample(.08,1100),'end');
+console.log('VAD logic checks passed');
