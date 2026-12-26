@@ -1,0 +1,10 @@
+{
+  "domain": "atlas_agent",
+  "name": "Atlas Agent",
+  "version": "0.1.0",
+  "documentation": "https://github.com/danielgeo96/atlas-ai",
+  "codeowners": [],
+  "dependencies": ["conversation"],
+  "config_flow": true,
+  "iot_class": "local_polling"
+}
