@@ -28,7 +28,9 @@
   ATLAS_SATELLITE_TOKEN (restricted profile), and optional ATLAS_AUDIO_INPUT/
   ATLAS_AUDIO_OUTPUT. Model choices and echo-cancelled device must be tested
   physically. No cloud speech recognition is used by the satellite. Native
-  Gemini audio playback is implemented; a text-only fallback is not yet spoken
-  by this satellite. Browser fallback can use configured Azure F0 speech.
+  Gemini audio playback is implemented; the satellite can optionally use local eSpeak NG via ATLAS_ESPEAK_CLI for
+  wake acknowledgments and text-only replies (including local home commands).
+  This voice is less natural than Gemini and requires testing in Hebrew.
+  Browser fallback can use configured Azure F0 speech.
 - Local recognizer test uses a fake executable runner; actual Hebrew transcription,
   wake latency, echo cancellation and room false-wake rate are unverified.
