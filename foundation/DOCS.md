@@ -1,0 +1,86 @@
+# Atlas AI experimental Home Assistant app
+
+This app is intended to run on a single existing Home Assistant OS host.
+It does not run a large language model locally and does not replace Home Assistant.
+The Raspberry Pi model and available resources still need a real device test.
+
+## Safe first installation
+
+1. Make a full Home Assistant backup and keep it private.
+2. In Settings → Apps (Add-ons on older versions) → App store → Repositories,
+   add `https://github.com/danielgeo96/atlas-ai#atlas-core-foundation`.
+   The app is experimental; it builds locally for 64-bit ARM or AMD64.
+3. Install Atlas AI. Set `atlas_token` to a new private random token of at least
+   32 characters. Leave every provider and home control option disabled for the
+   first start. Do not enable start on boot until testing is complete.
+4. Start it, open the web UI inside Home Assistant, enter the private Atlas token.
+   The built-in UI is reached through Home Assistant Ingress, with a second Atlas
+   token, no exposed host port. Use HTTPS for browser microphone access.
+5. Test local tasks, reminders, simulation, backups and the device resource
+   usage before enabling models. No home control or cloud calls are made by the
+   default simulation.
+6. Enable only provider accounts that have been verified to be incapable of
+   incurring charges. The options form supports Gemini, Groq, OpenRouter and
+   Cloudflare; list only the enabled names in `providers`, e.g. `gemini,groq`.
+   Atlas sorts this list into Gemini → Groq → OpenRouter → Cloudflare. The
+   keys are private Supervisor options, not GitHub source. Do not paste them in
+   chat or publish backups. Azure speech is optional and must be actual F0.
+7. Confirm Home Assistant URL, authentication and explicit device list before
+   enabling read-only access. Home actions remain off until separately confirmed.
+   Do not expose the Atlas service on the internet or bypass Home Assistant auth.
+
+## HomePod playback trial (off by default)
+
+Use Home Assistant's existing media player / AirPlay integration after the actual
+HomePod entity has been identified. Only configure this after confirming the
+target speaker, internal app hostname/address and the HA Core source IP.
+Example shape (placeholder values, not the owner's devices):
+- `speaker_confirmed: true`
+- `speaker_entity: media_player.example_homepod`
+- `speaker_media_base: http://example-atlas-ai:8000`
+- `speaker_fetch_ip: 172.30.32.1` (replace with observed HA Core peer; do not guess)
+
+HomePod playback is a separate explicit permission from home device writes.
+Only the owner can press **Play last answer on HomePod** and **Stop HomePod**.
+The app passes a short-lived random URL to the single allowlisted media player.
+The WAV resides in memory, expires after 90 seconds, is limited to three reads
+from the configured HA peer, and is revoked on replacement or stop. The URL is
+not a general unauthenticated media endpoint. Note that this intentionally allows
+the specified HA peer access to that one clip; do not enable it until the internal
+route and IP are verified. No public port is required or should be opened.
+
+A successful service request is not proof that audio was heard. AirPlay buffering,
+speaker selection, WAV decoding and stop latency must be tested on the actual
+HomePod. Currently HomePod replay uses the complete native Gemini WAV rather
+than low-latency streaming. Browser audio remains the primary conversational
+output until that behavior is verified. Local/text-only model replies do not
+produce a native WAV for this replay button.
+
+## Personal data and limits
+- Explicit local task, reminder and memory commands are handled without a model.
+- Local home states, tasks, reminders and memory lookup replies are not inserted
+  into cloud conversation history. A memory-enabled cloud turn is excluded from
+  later memory-disabled prompts.
+- The app stores private SQLite data in the app-specific /data/atlas folder.
+  Home Assistant backups may include private data and option secrets; protect them.
+- The app uses no Supervisor API grant or host filesystem mount except its private
+  data. The startup wrapper drops to an unprivileged account before launching
+  the server. Ingress accepts only the expected Supervisor peer, plus loopback
+  health checks and the optional strictly scoped HA media fetch route.
+- The optional standalone Assist agent is not automatically installed. Its
+  internal connection path must be designed and tested separately; do not open
+  a public API port to make it work.
+
+## Examples
+- תוסיף משימה לקנות חלב
+- סיימתי את המשימה לקנות חלב
+- פתח מחדש משימה לקנות חלב
+- תזכיר לי בעוד חצי שעה לשתות מים
+- תזכיר לי מחר ב-08:30 להוציא את הכלב
+- מה התזכורות שלי
+- תזכור שאני אוהב קפה
+- מחק זיכרון אני אוהב קפה
+
+These are controlled local patterns, not arbitrary model-generated execution.
+Exact time input uses 24-hour format, and ambiguous daylight-saving times are
+rejected. Task or memory deletion requires an unambiguous exact match.
