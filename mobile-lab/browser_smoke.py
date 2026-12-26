@@ -52,11 +52,17 @@ try:
         assert page.locator("#personalItems").inner_text()==""
 
         page.locator("#password").fill("fake-password")
+        page.locator("#ownerName").fill("דניאל")
+        page.locator("#idleSeconds").select_option("15")
         page.locator("#weatherVoice").check()
         page.locator("#researchVoice").check()
         page.locator("#textStart").click()
         expect(page.locator("#text")).to_be_enabled()
         assert "התאריך המקומי" in page.evaluate("window.setup.systemInstruction.parts[0].text")
+        assert "דניאל" in page.evaluate("window.setup.systemInstruction.parts[0].text")
+        assert page.evaluate("localStorage.getItem('atlas-lab-owner')") is None
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({toolCall:{functionCalls:[{id:'clock',name:'get_local_time',args:{}}]}})})")
+        expect(page.locator("body")).to_have_attribute("data-tool-response",re.compile("אזור זמן"))
         assert page.evaluate("window.setup.tools[0].functionDeclarations[0].name")=="get_city_weather"
         page.evaluate("window.socket.onmessage({data:JSON.stringify({toolCall:{functionCalls:[{id:'w1',name:'get_city_weather',args:{day:'today',city:'נורטהיים'}}]}})})")
         expect(page.locator("body")).to_have_attribute("data-tool-response","תחזית אמיתית לדוגמה")
@@ -73,8 +79,10 @@ try:
         assert page.locator("#interruptions").inner_text()=="1"
         page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{turnComplete:true}})})")
         assert page.locator("#medianLatency").inner_text().endswith("ms")
-        page.locator("#stop").click()
+        page.evaluate("current.lastActivity=Date.now()-16000;current.awaitingUntil=0")
+        expect(page.locator("#state")).to_have_text("השיחה הסתיימה בגלל חוסר פעילות",timeout=3000)
         assert page.locator("#start").is_enabled()
+        page.locator("#idleSeconds").select_option("30")
         # No provider request without affirmative opt-in.
         page.locator("#backupStart").click()
         assert "לאשר" in page.locator("#error").inner_text()
