@@ -38,6 +38,8 @@ class Features(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         self.assertIn("Atlas",r.text)
         self.assertEqual(r.headers["Cache-Control"],"no-store")
+        self.assertEqual(r.headers["Referrer-Policy"],"no-referrer")
+        self.assertIn("object-src 'none'",r.headers["Content-Security-Policy"])
         self.assertEqual(self.client.get("/app.js").status_code,200)
         self.assertEqual(self.client.get("/v1/memories").status_code,401)
         self.assertEqual(self.req("GET","/v1/status").json()["mode"],"simulation")
@@ -205,6 +207,22 @@ class Features(unittest.TestCase):
         self.assertNotIn("first",c.prompt("other","next"))
         self.assertNotIn("private",c.prompt("session","next"))
         self.assertIn("private",c.prompt("session","next",[{"content":"private"}]))
+
+    def test_context_clear_is_scoped_and_memory_relevance(self):
+        c=Context()
+        c.append("one","private old question","answer")
+        c.append("two","other question","answer")
+        lease=c.capture("one")
+        c.clear("one")
+        c.append("one","late private response","answer",lease=lease)
+        self.assertNotIn("late private response",c.prompt("one","next"))
+        self.assertNotIn("private old question",c.prompt("one","next"))
+        self.assertIn("other question",c.prompt("two","next"))
+        memories=[{"label":"unrelated"+str(i),"content":"filler"*70} for i in range(10)]+[{"label":"קפה","content":"אוהב קפה קר"}]
+        self.assertIn("אוהב קפה קר",c.prompt("one","מה אני אוהב לגבי קפה",memories,True))
+        self.assertEqual(self.req("DELETE","/v1/context").status_code,422)
+        r=self.client.delete("/v1/context",headers={**self.headers,"X-Atlas-Session":"session-123456789"})
+        self.assertEqual(r.status_code,200)
 
     def test_usage_export(self):
         self.req("POST","/v1/chat",{"text":"hello"})
