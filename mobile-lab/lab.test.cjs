@@ -26,3 +26,6 @@ assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:false},{lang:"
 assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:true}]).lang,"he-IL");
 
 const questionWav=sandbox.wave([pcm],16000);assert.equal(new DataView(questionWav.buffer).getUint32(24,true),16000);assert.equal(new DataView(questionWav.buffer).getUint32(28,true),32000);
+
+let history=[];for(let i=0;i<6;i++)history=sandbox.keepHistory(history,"q"+i,"a".repeat(700));assert.equal(history.length,4);assert.equal(history[0].user,"q2");assert.equal(history[0].assistant.length,500);assert.equal(sandbox.historyTurns(history).length,8);assert.equal(sandbox.keepHistory(history,"","answer"),history);
+assert.equal(sandbox.mayRetryPrimary({autoReturn:true,ready:true,busy:false,deadline:40000},0,0),true);assert.equal(sandbox.mayRetryPrimary({autoReturn:false,ready:true,deadline:40000},0,0),false);assert.equal(sandbox.mayRetryPrimary({autoReturn:true,ready:true,deadline:10000},0,0),false);
