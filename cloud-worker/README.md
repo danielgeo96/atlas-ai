@@ -43,11 +43,18 @@ simulating the D1 binding) and the mobile lab browser smoke check in GitHub Acti
 Tests do not make external inference requests. D1 runtime compatibility and real
 providers still need a scoped deployment smoke test.
 
-Weather pilot: explicit today/tomorrow questions about Petah Tikva use Open-Meteo
-public noncommercial forecast data, using fixed public city coordinates. No
-model inference or location/address sharing for that route. An authenticated
-POST /v1/weather accepts only a day, used by the experimental Gemini Live
-function tool checkbox. Independent D1 quota (30 attempts per UTC day, one
-in-flight, cooldown on failures). Other cities are not implemented. The tests
+Weather: explicit today/tomorrow questions about a named city use Open-Meteo
+public noncommercial geocoding and forecast data. Petah Tikva uses fixed public
+city coordinates; other cities use exact geocoder matches and clarification for
+ambiguous results. Only the explicitly named city is sent; no device location,
+address, conversation or model inference. Authenticated POST /v1/weather accepts
+a day and optional city (old clients default to Petah Tikva). The experimental
+Gemini Live tool requires a city. Independent D1 quota (30 attempts per UTC day,
+one in-flight, cooldown on failures); each lookup uses at most two upstream calls. The tests
 mock upstream forecast and Gemini, not a live account. See open-meteo.com for
 source attribution and service terms.
+
+Backup playback in the mobile lab is explicitly started by the user and requires
+a device-reported local Hebrew speech synthesis voice. No remote voices or new
+provider keys; microphone input in backup is not implemented. Device support
+and Hebrew voice quality require physical verification.
