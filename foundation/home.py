@@ -14,6 +14,7 @@ class Device:
     state: str
     commands: tuple[str,...]
     sensitive: bool=False
+    voice_commands: tuple[str,...]=()
 
 
 DEMO = (
@@ -82,6 +83,13 @@ class Home:
             return {"status":"confirmation_required","confirmation":key,"device":d.label,"action":action,"simulated":self.simulated}
         return self._execute(ident,action)
 
+    def voice_command(self,ident,action):
+        """Separate opt-in for simple authenticated voice light commands only."""
+        d=self.devices.get(ident)
+        if self.simulated or not d or not ident.startswith("light.") or action not in ("on","off") or action not in d.voice_commands or action not in d.commands:
+            raise HomeError("Voice action requires confirmation")
+        return self._execute(ident,action)
+
     def confirm(self,key,actor="owner"):
         with self.lock:
             item=self.pending.get(key)
@@ -115,6 +123,7 @@ def configured_home(state,env):
     data=json.loads(env.get("ATLAS_HA_DEVICES","[]"))
     if not isinstance(data,list) or not data or len(data)>100: raise ValueError("Reviewed device list is required")
     allow_writes=env.get("ATLAS_HA_WRITES_CONFIRMED")=="yes"
+    allow_voice=allow_writes and env.get("ATLAS_HA_VOICE_WRITES_CONFIRMED")=="yes"
     devices=[]
     for obj in data:
         if not isinstance(obj,dict): raise ValueError("Invalid device")
@@ -123,7 +132,12 @@ def configured_home(state,env):
         commands=obj.get("commands",[])
         if not isinstance(commands,list) or any(x not in SERVICES.get(ident.split(".")[0],{}) for x in commands):
             raise ValueError("Invalid action")
-        # Every live write requires confirmation. No locks, alarms or arbitrary services.
-        devices.append(Device(ident,label,"unknown",tuple(commands) if allow_writes else (),True))
+        voice_commands=obj.get("voice_commands",[])
+        if not isinstance(voice_commands,list) or any(x not in commands or x not in ("on","off") for x in voice_commands):
+            raise ValueError("Invalid voice action")
+        if voice_commands and not ident.startswith("light."):raise ValueError("Only lights can opt into voice actions")
+        # UI writes always require confirmation; a separately enabled light-only
+        # voice subset is the only exception. No model can select provider actions.
+        devices.append(Device(ident,label,"unknown",tuple(commands) if allow_writes else (),True,tuple(voice_commands) if allow_voice else ()))
     if len({d.id for d in devices})!=len(devices): raise ValueError("Duplicate entity")
     return Home(state,devices,httpx.Client(timeout=8,follow_redirects=False,trust_env=False),url,secret)
