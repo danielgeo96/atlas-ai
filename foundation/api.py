@@ -24,6 +24,7 @@ from .weather import Weather
 from .profiles import Profiles, Profile
 from .notifications import Notifications
 from .research import Research, WebResearch
+from .speaker import HomePod, SpeakerError, configured_speaker, MAX_BYTES
 from contextlib import asynccontextmanager
 import re
 
@@ -58,12 +59,13 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None) -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
     state=state or State(router.usage.path)
     home=home or Home(state)
     voice=voice or Voice(state,router.usage,{})
+    speaker=speaker or HomePod()
     live=any(not p.simulated for p in router.providers)
     context=Context()
     weather=weather or Weather()
@@ -82,11 +84,16 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.middleware("http")
     async def headers(request,call_next):
+        if ingress_only:
+            peer=request.client.host if request.client else ""
+            media_fetch=request.url.path.startswith("/v1/speaker/media/") and request.method in ("GET","HEAD") and speaker.allowed_peer(peer)
+            if peer!="172.30.32.2" and not media_fetch and not (peer in ("127.0.0.1","::1") and request.url.path=="/health"):
+                return Response(status_code=403,headers={"Cache-Control":"no-store"})
         r=await call_next(request)
         r.headers["Cache-Control"]="no-store"
         r.headers["X-Content-Type-Options"]="nosniff"
-        r.headers["X-Frame-Options"]="DENY"
-        r.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
+        r.headers["X-Frame-Options"]="SAMEORIGIN" if ingress_only else "DENY"
+        r.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; frame-ancestors "+("'self'" if ingress_only else "'none'")+"; base-uri 'none'"
         return r
 
     def authorize(authorization: str = Header(default='')):
@@ -126,7 +133,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
 
     def execute_chat(message, x_atlas_session, profile, emit_audio=None, cancelled=lambda:False):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
@@ -147,15 +154,15 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             if local is None and state.setting("learning","no")=="yes" and re.fullmatch(r"אני (?:אוהב|אוהבת|מעדיף|מעדיפה) .{1,100}",q):
                 local="הבנתי. אם תרצה שאזכור את ההעדפה הזאת, אמור: תזכור ש"+q+"."
             if local is not None:
-                context.append(session,q,local)
+                # Local-only tasks, home states and memories never enter cloud history.
                 return {"text":local,"provider":"local","simulated":bool("בסימולציה" in local)}
             tone=state.setting("tone","warm")
             preferences={"warm":"סגנון חם ונעים","brief":"סגנון קצר וענייני","detailed":"סגנון מפורט ובהיר"}
-            prompt=context.prompt(session,q,state.memories() if message.use_memory else ()) if live else q
+            prompt=context.prompt(session,q,state.memories() if message.use_memory else (),allow_private=message.use_memory) if live else q
             if live and len(prompt)<3900:prompt=preferences.get(tone,preferences["warm"])+"\n"+prompt
             answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
             if cancelled():raise TurnCancelled()
-            context.append(session,q,answer.text)
+            context.append(session,q,answer.text,private=message.use_memory)
             result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}
             if message.voice_response and answer.audio_wav and emit_audio is None:
                 result["audio_wav_base64"]=base64.b64encode(answer.audio_wav).decode("ascii")
@@ -309,6 +316,29 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         except ValueError: raise HTTPException(422,"Invalid text") from None
         except Unavailable: raise HTTPException(503,"Speech synthesis unavailable") from None
 
+    @app.post("/v1/speaker/play",dependencies=protected)
+    async def speaker_play(request:Request,profile:Profile=Depends(admin)):
+        from starlette.concurrency import run_in_threadpool
+        if not speaker.enabled:raise HTTPException(503,"Speaker not configured")
+        raw=bytearray()
+        async for part in request.stream():
+            raw.extend(part)
+            if len(raw)>MAX_BYTES:raise HTTPException(413,"Audio too large")
+        try:return await run_in_threadpool(speaker.play,bytes(raw))
+        except SpeakerError:raise HTTPException(422,"Speaker playback rejected") from None
+
+    @app.post("/v1/speaker/stop",dependencies=protected)
+    def speaker_stop(profile:Profile=Depends(admin)):
+        try:return speaker.stop()
+        except SpeakerError:raise HTTPException(503,"Speaker stop unavailable") from None
+
+    @app.api_route("/v1/speaker/media/{lease}",methods=["GET","HEAD"])
+    def speaker_media(lease:str,request:Request):
+        if len(lease)>64:raise HTTPException(404,"Not found")
+        raw=speaker.fetch(lease,request.client.host if request.client else "",head=request.method=="HEAD")
+        if raw is None:raise HTTPException(404,"Not found")
+        return Response(raw if request.method=="GET" else b"",media_type="audio/wav",headers={"Content-Length":str(len(raw))})
+
     @app.get('/v1/usage/export',dependencies=protected)
     def export_usage(profile:Profile=Depends(admin)):
         import csv, io
@@ -355,4 +385,5 @@ def create_app():
     state=State(db)
     providers=configured_providers()
     router=Router(providers,Usage(db)) if providers else demo_router(db)
-    return build_app(router,token,state=state,home=configured_home(state,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"))
+    home=configured_home(state,os.environ)
+    return build_app(router,token,state=state,home=home,speaker=configured_speaker(home,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
