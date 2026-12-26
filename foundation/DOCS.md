@@ -96,3 +96,24 @@ verified state read-back. All general UI writes still require one-use confirmati
 Covers, switch-controlled heaters, doors, locks and other domains cannot opt
 into this exception. An unauthenticated voice or restricted profile without
 home access cannot execute the action. No physical device is enabled yet.
+
+## Current weather (optional)
+
+Set `weather_lat`, `weather_lon` and `weather_label` together for a location
+you choose. Leave all three blank to disable. The forecast request sends only
+the configured coordinates and forecast parameters to Open-Meteo, never the
+conversation or private tasks. The personal noncommercial forecast API does not
+require a key; terms and limits can change (https://open-meteo.com/en/docs).
+Try "מה מזג האוויר היום", "מה התחזית מחר" or "האם יהיה גשם מחר".
+Queries for other locations are rejected explicitly rather than guessed.
+Forecasts are not observations from a physical local sensor.
+
+## Conversation regressions
+
+The newest complete cloud exchanges are preserved within a bounded context
+instead of dropping all exchanges when the budget fills. Explicit memory opt-in
+retains its own bounded allowance. Local-only tasks and home data remain out of
+cloud history. The provider cascade and recovery are covered by deterministic
+tests with simulated quota errors; actual upstream quota resets remain governed
+by each service. Wake detection preserves original punctuation in the utterance
+after the wake phrase (including reminder times).
