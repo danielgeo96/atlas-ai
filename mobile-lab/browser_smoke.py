@@ -1,0 +1,41 @@
+"""Exercise the lab interface using a mocked provider; never use real keys."""
+from functools import partial
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+ROOT=Path(__file__).resolve().parent.parent
+server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
+Thread(target=server.serve_forever,daemon=True).start()
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True)
+        page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.add_init_script("""window.fetch=async()=>({ok:true,json:async()=>({token:'fake-token'})});
+          window.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;this.bufferedAmount=0;window.socket=this;setTimeout(()=>this.onopen?.(),10)}
+            send(s){let m=JSON.parse(s);if(m.setup){window.setup=m.setup;setTimeout(()=>this.onmessage?.({data:JSON.stringify({setupComplete:{}})}),10)}
+              if(m.realtimeInput?.text){this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
+            close(){this.readyState=3}};""")
+        page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
+        page.locator("#password").fill("fake-password")
+        page.locator("#textStart").click()
+        page.wait_for_function('window.setup && !document.getElementById("text").disabled')
+        assert "התאריך המקומי" in page.evaluate("window.setup.systemInstruction.parts[0].text")
+        page.locator("#text").fill("מה נשמע?")
+        page.locator("#send").click()
+        page.wait_for_function('document.getElementById("state").textContent==="מדבר"')
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{interrupted:true}})})")
+        assert page.locator("#interruptions").inner_text()=="1"
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{turnComplete:true}})})")
+        assert page.locator("#medianLatency").inner_text().endswith("ms")
+        page.locator("#stop").click()
+        assert page.locator("#start").is_enabled()
+        assert not errors,errors
+        assert page.evaluate("document.documentElement.scrollWidth===window.innerWidth")
+        browser.close()
+        print("Mobile browser smoke passed (mock provider).")
+finally:
+    server.shutdown()
