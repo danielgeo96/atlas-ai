@@ -4,6 +4,7 @@ on:
     paths:
       - 'foundation/**'
       - 'home_assistant/**'
+      - 'repository.yaml'
       - '.github/workflows/atlas-foundation-checks.yml'
   workflow_dispatch:
 permissions:
@@ -30,11 +31,26 @@ jobs:
           python foundation/tests/browser_smoke.py
       - name: Docker smoke test
         run: |
-          docker build -f foundation/Dockerfile -t atlas-core-test .
+          docker build --target core -f foundation/Dockerfile -t atlas-core-test foundation
           docker run --rm -d --name atlas-test -p 127.0.0.1:18889:8000 -e ATLAS_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" atlas-core-test
           trap 'docker logs atlas-test; docker stop atlas-test' EXIT
           for i in $(seq 1 30); do
             if curl --silent --fail http://127.0.0.1:18889/health | grep -q simulation; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Home Assistant app container smoke
+        run: |
+          docker build -f foundation/Dockerfile -t atlas-addon-test foundation
+          mkdir -m 755 "$RUNNER_TEMP/atlas-data"
+          python -c 'import json,secrets; print(json.dumps({"atlas_token":secrets.token_urlsafe(32)}))' > "$RUNNER_TEMP/atlas-data/options.json"
+          docker run --rm -d --name atlas-addon -p 127.0.0.1:18890:8000 -v "$RUNNER_TEMP/atlas-data:/data" atlas-addon-test
+          trap 'docker logs atlas-addon; docker stop atlas-addon' EXIT
+          for i in $(seq 1 30); do
+            if docker exec atlas-addon python -c "import urllib.request; assert b'simulation' in urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=2).read()"; then
+              test "$(curl --silent -o /dev/null -w '%{http_code}' http://127.0.0.1:18890/)" = 403
+              exit 0
+            fi
             sleep 1
           done
           exit 1
