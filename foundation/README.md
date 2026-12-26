@@ -129,3 +129,15 @@ creating another row. List limit: 100 items per profile. Private deterministic
 chat responses in the dashboard use an available device-local Hebrew voice;
 otherwise they remain text-only, never sent to the cloud TTS endpoint.
 Cloud STT (if configured) still sends recorded speech to its provider.
+
+## Home command aliases and read failures
+Each reviewed `ATLAS_HA_DEVICES` entry may optionally have an `aliases` array
+(up to 12 exact, short names). No fuzzy matching or multi-device commands.
+For instance, a light labeled "אור בסלון" may also be addressed as
+"תאורה בסלון". Polite explicit commands and status questions are supported.
+Ambiguous aliases never cause an action. The existing per-device,
+light-only live voice opt-in and confirmation requirements are unchanged.
+An individual unavailable device no longer prevents loading other rows,
+and a successful service request with unverified state is not reported as
+successful execution. Home Assistant state labels are translated where
+unambiguous; binary sensor on/off is not assumed to mean open/closed.
