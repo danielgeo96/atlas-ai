@@ -1,15 +1,19 @@
 """Local Atlas API and mobile dashboard. Do not expose directly on the Internet."""
 import base64
+import asyncio
+import json
+import queue
+from threading import Event
 from datetime import datetime
 import os
 import secrets
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from fastapi import FastAPI, Header, HTTPException, Depends, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 import httpx
-from .core import Router, Unavailable, demo_router, Usage
+from .core import Router, Unavailable, TurnCancelled, demo_router, Usage
 from .state import State
 from .home import Home, HomeError, configured_home
 from .providers import configured_providers
@@ -112,6 +116,10 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     def detector():
         return FileResponse(Path(__file__).with_name('web')/'vad.js',media_type='application/javascript')
 
+    @app.get('/pcm.js')
+    def pcm_script():
+        return FileResponse(Path(__file__).with_name('web')/'pcm.js',media_type='application/javascript')
+
     @app.get('/health')
     def health():
         return {'status':'ok','mode':'live' if live else 'simulation'}
@@ -120,12 +128,12 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     def status(profile:Profile=Depends(authorize)):
         return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
 
-    @app.post('/v1/chat', dependencies=protected)
-    def chat(message: Message, x_atlas_session: str = Header(default=""), profile:Profile=Depends(authorize)):
+    def execute_chat(message, x_atlas_session, profile, emit_audio=None, cancelled=lambda:False):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
         session=profile.id+":"+x_atlas_session if x_atlas_session else ""
         state=profile.state
         try:
+            if cancelled():raise TurnCancelled()
             local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
             if "מזג אוויר" in q or "מזג האוויר" in q or "מטרייה" in q:
@@ -145,14 +153,63 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             preferences={"warm":"סגנון חם ונעים","brief":"סגנון קצר וענייני","detailed":"סגנון מפורט ובהיר"}
             prompt=context.prompt(session,q,state.memories() if message.use_memory else ()) if live else q
             if live and len(prompt)<3900:prompt=preferences.get(tone,preferences["warm"])+"\n"+prompt
-            answer=router.ask(prompt)
+            answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
+            if cancelled():raise TurnCancelled()
             context.append(session,q,answer.text)
             result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}
-            if message.voice_response and answer.audio_wav:
+            if message.voice_response and answer.audio_wav and emit_audio is None:
                 result["audio_wav_base64"]=base64.b64encode(answer.audio_wav).decode("ascii")
             return result
         except ValueError: raise HTTPException(422, 'Invalid message') from None
         except Unavailable: raise HTTPException(503, 'No provider available within local limits') from None
+
+    @app.post('/v1/chat', dependencies=protected)
+    def chat(message: Message, x_atlas_session: str = Header(default=""), profile:Profile=Depends(authorize)):
+        return execute_chat(message,x_atlas_session,profile)
+
+    @app.post('/v1/chat/stream', dependencies=protected)
+    async def chat_stream(message:Message, request:Request, x_atlas_session:str=Header(default=""), profile:Profile=Depends(authorize)):
+        if not context.validate(x_atlas_session):raise HTTPException(422,"Invalid conversation session")
+        # Bounded bridge between the blocking provider socket and the async HTTP body.
+        events=queue.Queue(maxsize=32)
+        stopped=Event()
+        def put(event):
+            while not stopped.is_set():
+                try:
+                    events.put(event,timeout=.1)
+                    return
+                except queue.Full:pass
+            raise TurnCancelled()
+        def work():
+            try:
+                result=execute_chat(message,x_atlas_session,profile,
+                    emit_audio=lambda pcm:put({"type":"audio","pcm":base64.b64encode(pcm).decode("ascii")}),
+                    cancelled=stopped.is_set)
+                put({"type":"final","answer":result})
+            except TurnCancelled:pass
+            except Exception:
+                try:put({"type":"error","message":"Voice response unavailable"})
+                except TurnCancelled:pass
+            finally:
+                try:put(None)
+                except TurnCancelled:pass
+        async def body():
+            task=asyncio.create_task(asyncio.to_thread(work))
+            try:
+                while not await request.is_disconnected():
+                    try:event=events.get_nowait()
+                    except queue.Empty:
+                        if task.done():break
+                        await asyncio.sleep(.015)
+                        continue
+                    if event is None:break
+                    yield json.dumps(event,ensure_ascii=False)+"\n"
+            finally:
+                stopped.set()
+                # Do not hold up browser cancellation waiting for a network socket.
+                if not task.done():
+                    task.add_done_callback(lambda t:t.exception() if not t.cancelled() else None)
+        return StreamingResponse(body(),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no"})
 
     @app.get('/v1/usage', dependencies=protected)
     def usage(profile:Profile=Depends(admin)):
