@@ -130,3 +130,28 @@ class AddonPersonalSpeaker(unittest.TestCase):
             self.assertEqual(c.get("/").status_code,403)
             self.assertEqual(c.get("/v1/speaker/media/"+lease).content,pcm_wav())
             self.assertEqual(c.get("/v1/speaker/media/notvalid").status_code,404)
+
+    def test_live_voice_light_opt_in_only_and_profile(self):
+        from foundation.home import configured_home,HomeError
+        from foundation.tools import local_intent
+        env={"ATLAS_HA_ENABLED":"yes","ATLAS_HA_URL":"https://ha.test","ATLAS_HA_TOKEN":"fake","ATLAS_HA_DEVICES":json.dumps([{"id":"light.test","label":"אור בסלון","commands":["on","off"],"voice_commands":["on"]}]),"ATLAS_HA_WRITES_CONFIRMED":"yes"}
+        read_only_voice=configured_home(self.state,env)
+        self.assertEqual(read_only_voice.devices["light.test"].voice_commands,())
+        read_only_voice.client.close()
+        env["ATLAS_HA_VOICE_WRITES_CONFIRMED"]="yes"
+        h=configured_home(self.state,env);h.client.close()
+        actions=[]
+        def respond(req):
+            if req.method=="POST":actions.append(req.url.path);return httpx.Response(200,json=[])
+            return httpx.Response(200,json={"state":"on"})
+        h.client=httpx.Client(transport=httpx.MockTransport(respond));self.addCleanup(h.client.close)
+        self.assertIn("הדלקתי",local_intent("תדליק אור בסלון",self.state,h,"Asia/Jerusalem"))
+        self.assertEqual(actions,["/api/services/light/turn_on"])
+        self.assertIn("אישור",local_intent("תכבה אור בסלון",self.state,h,"Asia/Jerusalem"))
+        self.assertEqual(h.command("light.test","on")["status"],"confirmation_required")
+        profiles=Profiles(self.state,self.token,[{"id":"guest","label":"Guest","token":"g"*40,"home_access":False}])
+        with TestClient(build_app(demo_router(self.path),self.token,home=h,profiles=profiles)) as c:
+            self.assertEqual(c.post("/v1/chat",headers={"Authorization":"Bearer "+"g"*40},json={"text":"תדליק אור בסלון"}).json()["provider"],"local")
+        self.assertEqual(len(actions),1)
+        env["ATLAS_HA_DEVICES"]=json.dumps([{"id":"switch.heater","label":"אח","commands":["on"],"voice_commands":["on"]}])
+        with self.assertRaises(ValueError):configured_home(self.state,env)
