@@ -40,6 +40,12 @@ def main():
                 page.locator("#shopping").get_by_text("חלב",exact=True).wait_for(timeout=10000)
                 page.locator("#shopping").get_by_role("button",name="נקנה").click()
                 page.locator("#shopping").get_by_text("✓ חלב",exact=True).wait_for(timeout=10000)
+                assert page.locator("#calendarCard").is_hidden()
+                page.locator("#message").fill("שים טיימר ל-5 דקות בשם תה")
+                page.locator("#send").click()
+                page.locator("#reminders").get_by_text("טיימר: תה",exact=False).wait_for(timeout=10000)
+                page.locator("#clearContext").click()
+                assert page.locator("#chat").inner_text()==""
                 page.locator("#memoryLabel").fill("פרט")
                 page.locator("#memoryText").fill("בדיקה")
                 page.locator("#addMemory").click()
