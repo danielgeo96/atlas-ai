@@ -17,6 +17,10 @@ class Unavailable(Exception):
         self.retry_after = retry_after
 
 
+class TurnCancelled(Exception):
+    """User ended or superseded a turn. Never fail over."""
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -42,6 +46,7 @@ class Provider:
     simulated: bool = True
     free_confirmed: bool = False
     native_audio: bool = False
+    stream: Callable | None = None
 
     def __post_init__(self):
         if not self.name or (self.daily_limit is not None and self.daily_limit < 1):
@@ -147,11 +152,12 @@ class Router:
             raise ValueError('Duplicate provider name')
         self.usage = usage
 
-    def ask(self, text: str) -> Answer:
+    def ask(self, text: str, *, emit_audio=None, cancelled=lambda: False) -> Answer:
         text = text.strip()
         if not text or len(text) > 4000:
             raise ValueError('Message must contain 1–4000 characters')
         for provider in self.providers:
+            if cancelled(): raise TurnCancelled()
             ticket = self.usage.reserve(provider)
             if ticket is None:
                 continue
@@ -159,8 +165,16 @@ class Router:
             status = 'failed'
             completion = None
             error = None
+            emitted = False
+            def emit(pcm):
+                nonlocal emitted
+                if cancelled(): raise TurnCancelled()
+                if emit_audio is not None:
+                    emit_audio(pcm)
+                    emitted = True
             try:
-                result = provider.complete(text)
+                result = provider.stream(text,emit,cancelled) if emit_audio is not None and provider.stream else provider.complete(text)
+                if cancelled(): raise TurnCancelled()
                 if isinstance(result,Completion):
                     completion=result
                     result=result.text
@@ -168,8 +182,13 @@ class Router:
                     raise Unavailable('Empty response')
                 status = 'success'
                 return Answer(result, provider.name, provider.simulated, completion.audio_wav if completion else None)
+            except TurnCancelled:
+                status = 'cancelled'
+                raise
             except Unavailable as exc:
                 error = exc
+                # Never concatenate two providers' speech after partial delivery.
+                if emitted: raise Unavailable("Voice response interrupted") from None
             finally:
                 self.usage.finish(ticket, status, round((time.monotonic() - start) * 1000),completion,error)
         raise Unavailable('No available provider within local budget')
