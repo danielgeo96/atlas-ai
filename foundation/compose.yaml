@@ -1,8 +1,9 @@
 services:
   atlas:
     build:
-      context: ..
-      dockerfile: foundation/Dockerfile
+      context: .
+      dockerfile: Dockerfile
+      target: core
     env_file: .env
     ports:
       - "127.0.0.1:8000:8000"
