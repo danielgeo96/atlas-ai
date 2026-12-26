@@ -45,25 +45,15 @@ Contains personal data, so keep it private and encrypted at rest if appropriate.
 
 ## Real provider configuration (OFF by default)
 After checking account billing settings and official quotas, optionally set
-`ATLAS_LIVE_PROVIDERS=gemini,groq,openrouter,cloudflare` (omit unavailable providers), configure keys
+`ATLAS_LIVE_PROVIDERS=groq,openrouter` (omit unavailable providers), configure keys
 and explicitly confirm free-only plan for each. Groq allowlists two models;
 OpenRouter requires an explicit model ID ending in :free. No paid fallback models.
-A failed attempt counts against local caps; fallback is performed in Atlas. Gemini Live is the recommended primary with native audio output and no artificial daily limit (`GEMINI_DAILY_LIMIT=0`); provider quotas still apply. The router rechecks recovering providers on the next user request after a persistent cooldown, respecting Retry-After when supplied.
+A failed attempt counts against local caps; fallback is performed in Atlas.
 Local counters are NOT official provider quota/billing information. Groq's API key
 does not by itself prove a free plan. Azure must be an actual F0 resource.
 Disable billing/automatic replenishment and check caps in the provider dashboards.
 The application cannot guarantee future third-party pricing or detect all usage
 from other applications on the same account. Do not enable a paid account.
-
-### Live Groq checkpoint (owner-confirmed free account)
-The one-shot GitHub Actions smoke checks used synthetic text and a repository secret.
-GPT-OSS 20B returned a real response but did not satisfy the combined Hebrew/arithmetic
-assertion. GPT-OSS 120B passed: Hebrew response, expected arithmetic answer, usage
-tracking and rejection of a second request at the local one-request cap. Observed
-latency for that one successful call was 479 ms; 208 input and 55 output tokens.
-This does not establish broader answer quality, production latency or official quota.
-Routine CI still runs without provider secrets; the live workflow is gated to an
-explicitly named, one-time push. No live home or speech check has been performed.
 
 Groq Whisper STT and Azure Hebrew TTS are opt-in. The browser records only after
 a user presses the microphone, stops after 30 seconds, sends a bounded clip to Atlas,
@@ -71,13 +61,13 @@ and shows its transcription for review. Speech synthesis sends text to Azure.
 Audio is not written to disk by Atlas. Provider retention policies still apply.
 Local cap: 40 STT requests/day, 200,000 UTF-16 text units/month for TTS; official
 audio duration quotas are separate. Browser secure context and microphone permission
-are required. The foreground browser prototype also supports continuous turns and experimental speech-triggered playback interruption. It is not an always-listening wake-word service; see [voice architecture](VOICE_ARCHITECTURE.md).
+are required. This is push-to-talk, not continuous listening or wake-word support.
 Voice quality and iPhone compatibility must be tested with actual credentials. Browser and Docker runtime validation were blocked by missing working Chromium/Docker in the test environment.
 
 ## Home Assistant (OFF by default)
 Set `ATLAS_HA_ENABLED=yes` and supply private URL/token and an explicit device
 allowlist only after reviewing the deployment. Set `ATLAS_HA_WRITES_CONFIRMED=yes`
-only after read-only tests. Live writes require a one-use, expiring confirmation by default. A separately enabled voice-light permission (`ATLAS_HA_VOICE_WRITES_CONFIRMED=yes`) permits exact allowlisted light on/off commands only, with state verification.
+only after read-only tests. Every live write requires a one-use, expiring confirmation.
 Example (generic demo entity):
 ```json
 [{"id":"light.example","label":"אור לדוגמה","commands":["on","off"]}]
@@ -103,9 +93,9 @@ implemented by this prototype. Keep it private; do not share access token.
 |---|---|---|
 | T01 | Architecture | Documented |
 | T02 | Core API and simulator | Implemented, tested |
-| T03 | Live LLM | Groq 120B live text smoke passed; 20B quality check failed; other accounts pending |
+| T03 | Live LLM | Groq/OpenRouter/Gemini/Cloudflare adapters, mocked tests; account verification pending |
 | T04 | Usage | Local daily/monthly metrics, model/token info when supplied, export; official quotas pending |
-| T05 | Hebrew quality | One real Hebrew/arithmetic check passed with 120B; broader evaluation pending |
+| T05 | Hebrew quality | Evaluation suite ready, live testing pending |
 | T06 | Voice | STT/TTS adapters, push-to-talk and local energy VAD foreground conversation; full duplex, wake word and live audio validation pending |
 | T07 | Smart home | Mock and guarded REST adapter tested; actual home/entity verification pending |
 | T08 | Memory | Explicit CRUD, isolated profiles, session context, opt-in preference suggestions, response tone; no silent learning |
@@ -126,11 +116,16 @@ implemented by this prototype. Keep it private; do not share access token.
 ## Needed later from owner
 Pi model/RAM and OS, private provider accounts and keys, approved entities, microphone
 and voice preference, real audio samples, local network/TLS deployment choice.
-No hardware purchase or household deployment. Two bounded Groq smoke calls made; no other providers or devices contacted.
+No hardware purchase, household deployment or actual external cloud calls made.
 
 Extended configuration and profile privacy: see NEXT_INSTALL.md and .env.example. Back up each profile database separately.
 
-
-## Home Assistant OS installation candidate
-
-Atlas is now packaged as an experimental Home Assistant app; see [DOCS.md](DOCS.md). Default simulation is safe, with no host port or model calls. HomePod replay/stop is separately opt-in and requires real hardware validation. The regular Docker Compose recipe still builds the non-root core target.
+## Local shopping list
+Explicit commands such as `תוסיף חלב לרשימת הקניות`, `מה ברשימת הקניות`,
+`סמן שקניתי חלב` and `מחק מרשימת הקניות חלב` use the local per-profile
+SQLite database, not an AI model. The dashboard supports adding, marking,
+reopening and deleting items. Adding a duplicate reopens it instead of
+creating another row. List limit: 100 items per profile. Private deterministic
+chat responses in the dashboard use an available device-local Hebrew voice;
+otherwise they remain text-only, never sent to the cloud TTS endpoint.
+Cloud STT (if configured) still sends recorded speech to its provider.
