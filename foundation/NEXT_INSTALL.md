@@ -4,7 +4,7 @@ The default simulation runs without secret keys, real device access or payments.
 New features in the extended branch:
 - Independent credentials and private SQLite databases for owner and up to 8 extra
   profiles; only the owner can inspect overall usage; home access is explicit.
-  A shared speaker must use a separate restricted profile. No voice biometrics.
+  A shared speaker must use a separate restricted profile. No voice biometrics. Wake name defaults to אטלס and is configurable.
 - Per-profile response tone and opt-in preference suggestions. Memories are still
   only saved after explicit confirmation; no silent learning and no shared access.
 - Background durable reminders inbox and optional generic HA persistent notification,
@@ -17,11 +17,7 @@ New features in the extended branch:
 - Explicit Wikipedia or configured SearXNG search. Returns source links/excerpts,
   not verified or synthesized facts. Off by default. SearXNG service must be set up
   separately; do not assume public instance availability or free upstream API access.
-- Foreground browser half-duplex continuous conversation: button starts local energy
-  VAD, detected turns are transcribed and sent automatically, playback stops listening,
-  then next turn. 5-minute session limit, visibility stop, manual stop/interrupt.
-  No always-listening background microphone, acoustic echo validation or true
-  full-duplex barge-in. VAD first syllables may be clipped; tune with actual mic.
+- Foreground browser voice prototype: explicit button starts local VAD, detected turns are transcribed, and speech may interrupt playback. Native Gemini Live WAV output is available if the account supports it; fallback speech requires configured TTS. No background wake recognition or validated echo rejection. See [voice architecture](VOICE_ARCHITECTURE.md).
 - Candidate Home Assistant custom conversation integration under home_assistant/.
   Syntax checked only; requires actual installed HA version + pipeline STT/TTS.
   Native local intents are separate; no bypass of Atlas device confirmations.
