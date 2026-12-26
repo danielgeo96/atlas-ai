@@ -154,3 +154,25 @@ test("speech quota cooldown on upstream failure; no raw error or automatic resub
  const r=await h(sttRequest(pcmWav()),f.env);assert.equal(r.status,503);assert(!((await r.text()).includes("private")));
  assert.equal((await h(sttRequest(pcmWav()),f.env)).status,429);assert.equal(calls,1);
 });
+test("explicit encyclopedia research uses a fixed source, independent quota and safe links",async()=>{
+ const f=fixture();let calls=0;
+ const h=createHandler(async(url,o)=>{
+  calls++;const u=new URL(url);assert.equal(u.hostname,"he.wikipedia.org");assert.equal(u.pathname,"/w/rest.php/v1/search/page");assert.equal(u.searchParams.get("q"),"אלברט איינשטיין");assert.equal(u.searchParams.get("limit"),"3");assert(!o.headers.Authorization);
+  return Response.json({pages:[{title:"אלברט איינשטיין",key:"אלברט_איינשטיין",description:"<span>פיזיקאי</span> &amp; חוקר",url:"https://evil.test"},{title:"bad",key:"https://evil.test",description:"test"}]});
+ },f.clock);
+ const r=await (await h(f.req("/v1/fallback",{text:"חפש בוויקיפדיה על אלברט איינשטיין"}),f.env)).json();
+ assert.equal(r.provider,"research");assert.match(r.text,/פיזיקאי & חוקר/);assert(!r.text.includes("<span>"));assert.equal(new URL(r.sources[0].url).hostname,"he.wikipedia.org");assert.equal(new URL(r.sources[1].url).hostname,"he.wikipedia.org");
+ assert.equal((await h(f.req("/v1/research",{query:"אלברט איינשטיין"},"wrong"),f.env)).status,401);
+ assert.equal((await h(f.req("/v1/research",{query:"https://evil.test"}),f.env)).status,400);
+ assert.equal((await h(f.req("/v1/research",{query:"a@b.com"}),f.env)).status,400);
+ for(let i=1;i<20;i++){assert.equal((await h(f.req("/v1/research",{query:"אלברט איינשטיין"}),f.env)).status,200);}
+ assert.equal((await h(f.req("/v1/research",{query:"אלברט איינשטיין"}),f.env)).status,429);assert.equal(calls,20);
+ const status=await (await h(f.req("/v1/fallback/status"),f.env)).json();assert(status.providers.every(x=>x.attempts===0));
+});
+test("research empty results are honest and upstream failure does not invent data",async()=>{
+ const f=fixture();let calls=0;
+ const h=createHandler(async()=>{calls++;return calls===1?Response.json({pages:[]}):new Response("private error",{status:500});},f.clock);
+ const r=await (await h(f.req("/v1/research",{query:"Einstein"}),f.env)).json();assert.match(r.text,/לא מצאתי/);assert.deepEqual(r.sources,[]);
+ const bad=await h(f.req("/v1/research",{query:"Einstein"}),f.env);assert.equal(bad.status,503);assert(!((await bad.text()).includes("private")));
+ assert.equal((await h(f.req("/v1/research",{query:"Einstein"}),f.env)).status,429);
+});

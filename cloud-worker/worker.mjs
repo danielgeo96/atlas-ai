@@ -158,12 +158,59 @@ async function transcribe(req,env,upstream,clock){
   await db.prepare(FINISH).bind(delay?clock()+delay:0,result?0:1,"groq-stt",lease).run();
   return result?reply({text:result,provider:"groq-stt"}):reply({error:"stt_unavailable"},503);
 }
+// Explicit encyclopedia search, not unrestricted web access. Only the named query is sent.
+const RESEARCH_LIMIT=20;
+function researchQuery(q){
+ if(typeof q!=="string")return null;
+ const text=q.trim().replace(/\s+/g," ");
+ if(text.length<2||text.length>120||/[<>\x00-\x1f]/.test(text)||/https?:|www\.|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text))return null;
+ return text;
+}
+function researchIntent(text){
+ const m=text.trim().match(/^(?:חפש|חפשי|תחפש|תבדוק|בדוק|תמצא) (?:לי )?ב(?:וויקיפדיה|ויקיפדיה)(?:\s+על)?(?:\s+(.+))?$/u);
+ return m?{query:researchQuery(m[1])}:null;
+}
+function plainExcerpt(value,limit){
+ if(typeof value!=="string")return "";
+ return value.replace(/<[^>]*>/g,"").replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g,x=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&#39;":"'","&nbsp;":" "})[x]).replace(/[\x00-\x1f\x7f]/g," ").replace(/\s+/g," ").trim().slice(0,limit);
+}
+async function researchAnswer(env,upstream,clock,query){
+ if(!env.ATLAS_QUOTA_DB)return reply({error:"research_not_configured"},503);
+ const db=env.ATLAS_QUOTA_DB,now=clock(),lease=crypto.randomUUID();
+ const ticket=await db.prepare(RESERVE).bind("wikipedia",date(now),now+30000,lease,now,RESEARCH_LIMIT).first();
+ if(!ticket)return reply({error:"research_limit"},429);
+ let data=null,delay=10000;
+ try{
+  const host=/[א-ת]/.test(query)?"he.wikipedia.org":"en.wikipedia.org";
+  const url=new URL("https://"+host+"/w/rest.php/v1/search/page");
+  url.search=new URLSearchParams({q:query,limit:"3"}).toString();
+  const r=await upstream(url.toString(),{method:"GET",headers:{"User-Agent":"AtlasHomeAssistant/0.2 (https://github.com/danielgeo96/atlas-ai; personal encyclopedia search)","Accept":"application/json"},redirect:"error",signal:AbortSignal.timeout(8000)});
+  if(r.ok){
+   const raw=await boundedJSON(r,64000);if(!Array.isArray(raw.pages))throw Error("invalid result");
+   const sources=raw.pages.slice(0,3).flatMap(page=>{
+    const title=plainExcerpt(page?.title,120),description=plainExcerpt(page?.description||page?.excerpt,240);
+    if(!title||typeof page.key!=="string"||!page.key||page.key.length>250)return [];
+    return [{title,description,url:"https://"+host+"/wiki/"+encodeURIComponent(page.key)}];
+   });
+   data={provider:"research",model:"Wikipedia",text:sources.length?"מצאתי בוויקיפדיה את תוצאות החיפוש הבאות (לא בדיקת עובדות או חדשות): "+sources.map(x=>x.title+(x.description?" — "+x.description:"")).join("; ")+".":"לא מצאתי תוצאות בוויקיפדיה. נסה מונח אחר.",sources};delay=0;
+  }else{delay=Math.max(r.status===429?60000:10000,retryAfter(r,clock()));await r.body?.cancel().catch(()=>{});}
+ }catch{/* No raw upstream errors or search logs. */}
+ await db.prepare(FINISH).bind(data?0:clock()+delay,data?0:1,"wikipedia",lease).run();
+ return data?reply(data):reply({error:"research_unavailable"},503);
+}
+async function researchRoute(req,env,upstream,clock){
+ let body;try{body=await boundedJSON(req,2048);}catch{return reply({error:"invalid_research_query"},400);}
+ if(!body||typeof body!=="object"||Object.keys(body).some(k=>k!=="query")||!researchQuery(body.query))return reply({error:"invalid_research_query"},400);
+ return researchAnswer(env,upstream,clock,researchQuery(body.query));
+}
 async function askBackup(req,env,upstream,clock){
   const providers=PROVIDERS.filter(p=>configured(env,p));
   if(!providers.length)return reply({error:"fallback_not_configured"},503);
   let messages,body;
   try{body=await boundedJSON(req,16000);messages=requestMessages(body);}
   catch{return reply({error:"invalid_message"},400);}
+  const research=researchIntent(body.text);
+  if(research)return research.query?researchAnswer(env,upstream,clock,research.query):reply({text:"מה לחפש בוויקיפדיה? ציין נושא קצר.",provider:"research",model:"local",sources:[]});
   const w=weatherIntent(body.text);
   if(w?.unsupported)return reply({text:"אפשר לבדוק תחזית להיום ולמחר. באיזו עיר ובאיזה יום?",provider:"weather",model:"local"});
   if(w)return weatherAnswer(env,upstream,clock,w.day,w.city);
@@ -208,7 +255,7 @@ export function createHandler(upstream=fetch,clock=Date.now){
     if(request.headers.get("Origin")&&request.headers.get("Origin")!==ORIGIN)return reply({error:"origin_not_allowed"},403);
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
     if(path==="/"&&request.method==="GET")return reply({service:"Atlas AI",status:"online"});
-    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather","/v1/transcribe"].includes(path))return reply({error:"not_found"},404);
+    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather","/v1/transcribe","/v1/research"].includes(path))return reply({error:"not_found"},404);
     if((path==="/v1/fallback/status"&&request.method!=="GET")||(path!=="/v1/fallback/status"&&request.method!=="POST"))return reply({error:"method_not_allowed"},405);
     if(!env.ATLAS_ACCESS_TOKEN)return reply({error:"Missing configuration"},503);
     if(!await authorized(request,env))return reply({error:"Unauthorized"},401);
@@ -217,6 +264,7 @@ export function createHandler(upstream=fetch,clock=Date.now){
       if(path==="/v1/fallback")return await askBackup(request,env,upstream,clock);
       if(path==="/v1/weather")return await weatherRoute(request,env,upstream,clock);
       if(path==="/v1/transcribe")return await transcribe(request,env,upstream,clock);
+      if(path==="/v1/research")return await researchRoute(request,env,upstream,clock);
       if(!env.GEMINI_API_KEY)return reply({error:"Missing configuration"},503);
       const now=clock();
       const r=await upstream("https://generativelanguage.googleapis.com/v1alpha/auth_tokens",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({uses:1,expireTime:new Date(now+1800000).toISOString(),newSessionExpireTime:new Date(now+60000).toISOString()}),redirect:"error",signal:AbortSignal.timeout(10000)});
