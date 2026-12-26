@@ -270,3 +270,37 @@ $('personalSend').onclick=()=>{
 $('personalCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('personalSend').click();}});
 $('personalClear').onclick=()=>{personalDemo=newPersonalDemo();clearInterval(personalTimer);personalTimer=null;$('personalReply').textContent='נתוני ההדגמה נמחקו.';$('personalCommand').value='';renderPersonalDemo();};
 window.addEventListener('pagehide',()=>{clearInterval(personalTimer);personalTimer=null;personalDemo=newPersonalDemo();$('personalCommand').value='';$('personalReply').textContent='';renderPersonalDemo();});
+
+// Demonstration only: separate array with no network or model access.
+function newHomeDemo(){return [
+ {id:'homeDemoLiving',label:'אור בסלון',names:['אור בסלון','תאורה בסלון','אורות בסלון'],state:'off',actions:['on','off']},
+ {id:'homeDemoKitchen',label:'אור במטבח',names:['אור במטבח','תאורה במטבח','אורות במטבח'],state:'off',actions:['on','off']},
+ {id:'homeDemoCover',label:'תריס במרפסת',names:['תריס במרפסת','תריס מרפסת','תריס המרפסת','תריס של המרפסת'],state:'closed',actions:['open','close']},
+ {id:'homeDemoHeater',label:'אח חשמלי',names:['אח חשמלי','האח החשמלי'],state:'off',actions:['on','off'],sensitive:true}
+];}
+function demoHomeState(value){return ({on:'דולק',off:'כבוי',open:'פתוח',closed:'סגור'})[value]||'לא זמין';}
+function applyHomeDemo(devices,input){
+ const q=input.normalize('NFKC').trim().replace(/[?!.]+$/,'').replace(/\s+/g,' ').replace(/^בבקשה[, ]+/,'').replace(/[, ]+בבקשה$/,'');
+ if(!q||q.length>160)return 'כתוב פקודה קצרה.';
+ const verbs={תדליק:'on',הדלק:'on',תדליקי:'on',הדלקי:'on',תכבה:'off',כבה:'off',תכבי:'off',כבי:'off',תפתח:'open',פתח:'open',תפתחי:'open',פתחי:'open',תסגור:'close',סגור:'close',תסגרי:'close',סגרי:'close',להדליק:'on',לכבות:'off',לפתוח:'open',לסגור:'close'};
+ const m=q.match(/^(?:תוכל |תוכלי )?(\S+) (?:את )?(.+)$/);
+ let action=null,target=null;
+ if(m&&Object.hasOwn(verbs,m[1])&&(!m[1].startsWith('ל')||/^(תוכל|תוכלי) /.test(q))){action=verbs[m[1]];target=m[2];}
+ else {const r=q.match(/^(?:מה מצב|מה המצב של|מה הערך של) (.+)$/)||q.match(/^האם (.+) (?:דולק|דולקת|כבוי|כבויה|פתוח|פתוחה|סגור|סגורה)$/);if(r)target=r[1];}
+ if(!target)return 'לא זיהיתי פקודת בית חכם.';
+ const matches=devices.filter(d=>d.names.some(n=>target===n||target==='ה'+n));
+ if(matches.length!==1)return matches.length?'יש יותר ממכשיר אחד בשם הזה. ציין שם מדויק.':'לא זיהיתי מכשיר מדומה מתאים.';
+ const d=matches[0];
+ if(!action)return 'בסימולציה: '+d.label+' — '+demoHomeState(d.state)+'.';
+ if(!d.actions.includes(action))return 'הפעולה אינה מורשית למכשיר.';
+ if(d.sensitive)return 'הפעולה דורשת אישור במסך הבקרה. לא שיניתי את מצב המכשיר.';
+ d.state=action==='close'?'closed':action;
+ return 'בסימולציה: '+({on:'הדלקתי',off:'כיביתי',open:'פתחתי',close:'סגרתי'})[action]+' את '+d.label+'.';
+}
+let homeDemo=newHomeDemo();
+function renderHomeDemo(){for(const d of homeDemo)$(d.id).textContent=demoHomeState(d.state);}
+$('homeDemoSend').onclick=()=>{$('homeDemoReply').textContent=applyHomeDemo(homeDemo,$('homeDemoCommand').value);$('homeDemoCommand').value='';renderHomeDemo();};
+$('homeDemoCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('homeDemoSend').click();}});
+function resetHomeDemo(){homeDemo=newHomeDemo();$('homeDemoCommand').value='';$('homeDemoReply').textContent='';renderHomeDemo();}
+$('homeDemoReset').onclick=resetHomeDemo;
+window.addEventListener('pagehide',resetHomeDemo);
