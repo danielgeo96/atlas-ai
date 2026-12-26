@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'foundation/**'
+      - 'home_assistant/**'
       - '.github/workflows/atlas-foundation-checks.yml'
   workflow_dispatch:
 permissions:
@@ -18,6 +19,8 @@ jobs:
       - run: pip install -r foundation/requirements.txt
       - run: python -m unittest discover -s foundation/tests -v
       - run: node --check foundation/web/app.js
+      - run: node foundation/tests/test_vad.js
+      - run: python -m compileall -q home_assistant
       - name: Browser smoke test
         run: |
           pip install playwright
