@@ -20,7 +20,7 @@ FLAGS={
     "gemini_free_only":"GEMINI_FREE_ONLY_CONFIRMED","groq_free_only":"GROQ_FREE_ONLY_CONFIRMED",
     "openrouter_free_only":"OPENROUTER_FREE_ONLY_CONFIRMED","cloudflare_free_only":"CLOUDFLARE_FREE_ONLY_CONFIRMED",
     "azure_f0_confirmed":"AZURE_F0_CONFIRMED","home_enabled":"ATLAS_HA_ENABLED",
-    "home_local_http_confirmed":"ATLAS_HA_LOCAL_HTTP_CONFIRMED","home_writes_confirmed":"ATLAS_HA_WRITES_CONFIRMED",
+    "home_local_http_confirmed":"ATLAS_HA_LOCAL_HTTP_CONFIRMED","home_writes_confirmed":"ATLAS_HA_WRITES_CONFIRMED","home_voice_writes_confirmed":"ATLAS_HA_VOICE_WRITES_CONFIRMED",
     "wikipedia_enabled":"ATLAS_WIKIPEDIA_ENABLED","speaker_confirmed":"ATLAS_SPEAKER_CONFIRMED",
 }
 
