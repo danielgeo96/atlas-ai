@@ -42,3 +42,12 @@ Run `node --test cloud-worker/worker.test.mjs` (Node 24, real local SQLite
 simulating the D1 binding) and the mobile lab browser smoke check in GitHub Actions.
 Tests do not make external inference requests. D1 runtime compatibility and real
 providers still need a scoped deployment smoke test.
+
+Weather pilot: explicit today/tomorrow questions about Petah Tikva use Open-Meteo
+public noncommercial forecast data, using fixed public city coordinates. No
+model inference or location/address sharing for that route. An authenticated
+POST /v1/weather accepts only a day, used by the experimental Gemini Live
+function tool checkbox. Independent D1 quota (30 attempts per UTC day, one
+in-flight, cooldown on failures). Other cities are not implemented. The tests
+mock upstream forecast and Gemini, not a live account. See open-meteo.com for
+source attribution and service terms.
