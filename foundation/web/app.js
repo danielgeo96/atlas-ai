@@ -57,9 +57,11 @@ function endConversation(){
 async function startConversation(){
  if(conversation||busy||recorder?.state==='recording')return;
  if(!config?.stt||!config?.tts)throw new Error('זיהוי דיבור וקול חייבים להיות מופעלים');
- const media=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
- let ctx;
+ $('continuous').disabled=true;$('mic').disabled=true;
+ let ctx,media;
  try{
+  media=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  if(document.hidden)throw new Error('יש להישאר במסך בזמן השיחה');
   ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
   const analyzer=ctx.createAnalyser();analyzer.fftSize=1024;ctx.createMediaStreamSource(media).connect(analyzer);
   const c={active:true,ctx,stream:media,analyzer,detector:new TurnDetector(),rec:null,discard:false,waiting:false};
@@ -73,7 +75,7 @@ async function startConversation(){
     try{c.rec=new MediaRecorder(media);const parts=[];c.discard=false;
      c.rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
      c.rec.onstop=async()=>{
-      if(!c.active||c.discard){c.rec=null;return;}
+      if(!c.active||c.discard){c.rec=null;c.waiting=false;return;}
       c.waiting=true;try{
        $('voiceInfo').textContent='מעבד משפט...';const blob=new Blob(parts,{type:c.rec.mimeType||'audio/webm'});
        if(blob.size>2000000)throw new Error('ההקלטה גדולה מדי');
@@ -83,11 +85,11 @@ async function startConversation(){
      };c.rec.start();
     }catch(e){error(e);endConversation();}
    }else if((event==='end'||event==='discard')&&c.rec?.state==='recording'){
-    c.discard=event==='discard';c.waiting=!c.discard;c.rec.stop();
+    c.discard=event==='discard';c.waiting=true;c.rec.stop();
    }
   },50);
   c.limit=setTimeout(endConversation,5*60*1000);
- }catch(e){media.getTracks().forEach(t=>t.stop());if(ctx)ctx.close().catch(()=>{});throw e;}
+ }catch(e){if(media)media.getTracks().forEach(t=>t.stop());if(ctx)ctx.close().catch(()=>{});$('continuous').disabled=false;$('mic').disabled=false;throw e;}
 }
 click('continuous',startConversation);click('endContinuous',endConversation);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&conversation)endConversation();});
