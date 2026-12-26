@@ -20,6 +20,7 @@ from .providers import configured_providers
 from .tools import local_intent
 from .voice import Voice
 from .context import Context
+from .calendar import Calendar, CalendarError
 from .weather import Weather
 from .profiles import Profiles, Profile
 from .notifications import Notifications
@@ -55,6 +56,12 @@ class Confirmation(BaseModel):
     confirmation: str = Field(max_length=100)
 
 
+class CalendarEvent(BaseModel):
+    title: str = Field(min_length=1,max_length=180)
+    start: datetime
+    end: datetime
+
+
 class ShoppingItem(BaseModel):
     text: str = Field(min_length=1,max_length=100)
 
@@ -63,13 +70,14 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None) -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
     state=state or State(router.usage.path)
     home=home or Home(state)
     voice=voice or Voice(state,router.usage,{})
     speaker=speaker or HomePod()
+    calendar=calendar or Calendar(zone=zone)
     live=any(not p.simulated for p in router.providers)
     context=Context()
     weather=weather or Weather()
@@ -96,8 +104,10 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         r=await call_next(request)
         r.headers["Cache-Control"]="no-store"
         r.headers["X-Content-Type-Options"]="nosniff"
+        r.headers["Referrer-Policy"]="no-referrer"
+        r.headers["Permissions-Policy"]="camera=(), geolocation=(), microphone=(self)"
         r.headers["X-Frame-Options"]="SAMEORIGIN" if ingress_only else "DENY"
-        r.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; frame-ancestors "+("'self'" if ingress_only else "'none'")+"; base-uri 'none'"
+        r.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; frame-ancestors "+("'self'" if ingress_only else "'none'")+"; base-uri 'none'; object-src 'none'; form-action 'none'"
         return r
 
     def authorize(authorization: str = Header(default='')):
@@ -137,7 +147,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar.enabled and profile.admin,"calendar_writes":calendar.writes and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
 
     def execute_chat(message, x_atlas_session, profile, emit_audio=None, cancelled=lambda:False):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
@@ -145,7 +155,8 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         state=profile.state
         try:
             if cancelled():raise TurnCancelled()
-            local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
+            local=calendar.intent(message.text,profile.admin)
+            if local is None:local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
             # A local action may already have executed; do not overwrite its result
             # or send its private payload to an external lookup.
@@ -166,11 +177,15 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
                 return {"text":local,"provider":"local","simulated":bool("בסימולציה" in local)}
             tone=state.setting("tone","warm")
             preferences={"warm":"סגנון חם ונעים","brief":"סגנון קצר וענייני","detailed":"סגנון מפורט ובהיר"}
+            lease=context.capture(session)
             prompt=context.prompt(session,q,state.memories() if message.use_memory else (),allow_private=message.use_memory) if live else q
-            if live and len(prompt)<3900:prompt=preferences.get(tone,preferences["warm"])+"\n"+prompt
+            if live:
+                anchor="תאריך ושעה מקומיים לפי אזור הזמן המוגדר: "+datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M")+" "+zone+". אין להסיק מזה מידע עדכני אחר."
+                prefix=preferences.get(tone,preferences["warm"])+"\n"+anchor+"\n"
+                if len(prompt)+len(prefix)<=4000:prompt=prefix+prompt
             answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
             if cancelled():raise TurnCancelled()
-            context.append(session,q,answer.text,private=message.use_memory)
+            context.append(session,q,answer.text,private=message.use_memory,lease=lease)
             result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}
             if message.voice_response and answer.audio_wav and emit_audio is None:
                 result["audio_wav_base64"]=base64.b64encode(answer.audio_wav).decode("ascii")
@@ -225,6 +240,12 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
                 if not task.done():
                     task.add_done_callback(lambda t:t.exception() if not t.cancelled() else None)
         return StreamingResponse(body(),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no"})
+
+    @app.delete('/v1/context',dependencies=protected)
+    def clear_context(x_atlas_session: str = Header(default=""),profile:Profile=Depends(authorize)):
+        if not x_atlas_session or not context.validate(x_atlas_session):raise HTTPException(422,"Invalid conversation session")
+        context.clear(profile.id+":"+x_atlas_session)
+        return {"cleared":True}
 
     @app.get('/v1/usage', dependencies=protected)
     def usage(profile:Profile=Depends(admin)):
@@ -293,7 +314,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     @app.post('/v1/reminders',dependencies=protected)
     def reminder(body:Reminder,profile:Profile=Depends(authorize)):
         state=profile.state
-        try: return state.add_reminder(body.text,body.due,body.repeat_days)
+        try: return state.add_reminder(body.text,body.due,body.repeat_days,repeat_zone=zone)
         except ValueError: raise HTTPException(422,"Invalid reminder") from None
 
     @app.post('/v1/reminders/{ident}/ack',dependencies=protected)
@@ -307,6 +328,22 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         state=profile.state
         if not state.cancel_reminder(ident): raise HTTPException(404,"Not found")
         return {"deleted":True}
+
+    @app.get('/v1/calendar',dependencies=protected)
+    def agenda(day:str="today",profile:Profile=Depends(admin)):
+        try:return calendar.agenda(day)
+        except ValueError:raise HTTPException(422,"Invalid day") from None
+        except CalendarError:raise HTTPException(503,"Calendar unavailable") from None
+
+    @app.post('/v1/calendar/prepare',dependencies=protected)
+    def prepare_event(body:CalendarEvent,profile:Profile=Depends(admin)):
+        try:return calendar.prepare(body.title,body.start,body.end,profile.id)
+        except (ValueError,CalendarError):raise HTTPException(422,"Event rejected") from None
+
+    @app.post('/v1/calendar/confirm',dependencies=protected)
+    def confirm_event(body:Confirmation,profile:Profile=Depends(admin)):
+        try:return calendar.confirm(body.confirmation,profile.id)
+        except CalendarError:raise HTTPException(422,"Confirmation rejected or outcome unknown; check calendar") from None
 
     @app.get('/v1/home',dependencies=protected)
     def devices(profile:Profile=Depends(home_user)):
@@ -412,4 +449,4 @@ def create_app():
     providers=configured_providers()
     router=Router(providers,Usage(db)) if providers else demo_router(db)
     home=configured_home(state,os.environ)
-    return build_app(router,token,state=state,home=home,speaker=configured_speaker(home,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
+    return build_app(router,token,state=state,home=home,speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
