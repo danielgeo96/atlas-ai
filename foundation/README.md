@@ -77,7 +77,7 @@ Voice quality and iPhone compatibility must be tested with actual credentials. B
 ## Home Assistant (OFF by default)
 Set `ATLAS_HA_ENABLED=yes` and supply private URL/token and an explicit device
 allowlist only after reviewing the deployment. Set `ATLAS_HA_WRITES_CONFIRMED=yes`
-only after read-only tests. Every live write requires a one-use, expiring confirmation.
+only after read-only tests. Live writes require a one-use, expiring confirmation by default. A separately enabled voice-light permission (`ATLAS_HA_VOICE_WRITES_CONFIRMED=yes`) permits exact allowlisted light on/off commands only, with state verification.
 Example (generic demo entity):
 ```json
 [{"id":"light.example","label":"אור לדוגמה","commands":["on","off"]}]
