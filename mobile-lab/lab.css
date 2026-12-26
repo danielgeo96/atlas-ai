@@ -4,3 +4,5 @@
 .panel .consent{display:flex;align-items:flex-start;gap:9px;font-weight:500;line-height:1.5}.consent input{width:20px;min-width:20px;min-height:20px;height:20px;margin-top:2px;accent-color:var(--brand)}
 
 .sources a{display:block;color:inherit;text-decoration:underline;overflow-wrap:anywhere;margin-top:.25rem;}
+
+.demo-devices{padding-inline-start:1.3em;line-height:1.8;margin-block:.6em 1em;}
