@@ -128,6 +128,36 @@ async function weatherRoute(req,env,upstream,clock){
   if(!b||Object.keys(b).some(k=>!["day","city"].includes(k))||!["today","tomorrow"].includes(b.day)||(b.city!==undefined&&!cleanCity(b.city)))return reply({error:"invalid_weather_query"},400);
   return weatherAnswer(env,upstream,clock,b.day,b.city===undefined?WEATHER_CITY:cleanCity(b.city));
 }
+// Strict PCM WAV only: 16 kHz, mono, signed 16-bit, 0.5–12 seconds.
+const STT_LIMIT=20,STT_MAX=44+12*32000;
+const sttConfigured=env=>env.ATLAS_FALLBACK_ENABLED==="yes"&&env.ATLAS_QUOTA_DB&&env.GROQ_FREE_ONLY_CONFIRMED==="yes"&&typeof env.GROQ_API_KEY==="string"&&env.GROQ_API_KEY.length>0;
+async function boundedAudio(req){
+  if(req.headers.get("Content-Type")!=="audio/wav"||!req.body)throw Error("format");
+  const size=req.headers.get("Content-Length");if(size!==null&&Number(size)>STT_MAX)throw Error("size");
+  const reader=req.body.getReader(),out=new Uint8Array(STT_MAX);let n=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;if(n+value.length>STT_MAX)throw Error("size");out.set(value,n);n+=value.length;}}
+  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  if(n<44+16000||(n-44)%2)throw Error("size");
+  const v=new DataView(out.buffer),tag=(i,t)=>[...t].every((c,j)=>out[i+j]===c.charCodeAt(0));
+  if(!tag(0,"RIFF")||!tag(8,"WAVE")||!tag(12,"fmt ")||!tag(36,"data")||v.getUint32(4,true)!==n-8||v.getUint32(16,true)!==16||v.getUint16(20,true)!==1||v.getUint16(22,true)!==1||v.getUint32(24,true)!==16000||v.getUint32(28,true)!==32000||v.getUint16(32,true)!==2||v.getUint16(34,true)!==16||v.getUint32(40,true)!==n-44)throw Error("wav");
+  return out.slice(0,n);
+}
+async function transcribe(req,env,upstream,clock){
+  if(!sttConfigured(env))return reply({error:"stt_not_configured"},503);
+  let bytes;try{bytes=await boundedAudio(req);}catch{return reply({error:"invalid_audio"},400);}
+  const db=env.ATLAS_QUOTA_DB,now=clock(),lease=crypto.randomUUID();
+  const ticket=await db.prepare(RESERVE).bind("groq-stt",date(now),now+30000,lease,now,STT_LIMIT).first();
+  if(!ticket)return reply({error:"stt_limit"},429);
+  let result=null,delay=10000;
+  try{
+    const form=new FormData();form.append("model","whisper-large-v3-turbo");form.append("language","he");form.append("response_format","json");form.append("file",new Blob([bytes],{type:"audio/wav"}),"question.wav");
+    const r=await upstream("https://api.groq.com/openai/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+env.GROQ_API_KEY},body:form,redirect:"error",signal:AbortSignal.timeout(12000)});
+    if(r.ok){const data=await boundedJSON(r,16000);if(typeof data?.text==="string"&&data.text.trim()&&data.text.trim().length<=500){result=data.text.trim();delay=0;}}
+    else{delay=Math.max([429,402].includes(r.status)?60000:10000,retryAfter(r,clock()));await r.body?.cancel().catch(()=>{});}
+  }catch{/* No raw audio or provider errors logged. */}
+  await db.prepare(FINISH).bind(delay?clock()+delay:0,result?0:1,"groq-stt",lease).run();
+  return result?reply({text:result,provider:"groq-stt"}):reply({error:"stt_unavailable"},503);
+}
 async function askBackup(req,env,upstream,clock){
   const providers=PROVIDERS.filter(p=>configured(env,p));
   if(!providers.length)return reply({error:"fallback_not_configured"},503);
@@ -169,7 +199,8 @@ async function status(env,now){
     const enabled=Boolean(configured(env,p)),row=enabled?await rowFor(env.ATLAS_QUOTA_DB,p.name):null;
     providers.push({name:p.name,enabled,limit:p.limit,attempts:row?.day===date(now)?row.attempts:0,retry_at:row&&row.retry_at>now?new Date(row.retry_at).toISOString():null});
   }
-  return reply({enabled:providers.some(p=>p.enabled),providers});
+  const voiceEnabled=Boolean(sttConfigured(env)),voiceRow=voiceEnabled?await rowFor(env.ATLAS_QUOTA_DB,"groq-stt"):null;
+  return reply({enabled:providers.some(p=>p.enabled),providers,voice:{enabled:voiceEnabled,limit:STT_LIMIT,attempts:voiceRow?.day===date(now)?voiceRow.attempts:0,retry_at:voiceRow&&voiceRow.retry_at>now?new Date(voiceRow.retry_at).toISOString():null}});
 }
 export function createHandler(upstream=fetch,clock=Date.now){
   return async function handle(request,env){
@@ -177,7 +208,7 @@ export function createHandler(upstream=fetch,clock=Date.now){
     if(request.headers.get("Origin")&&request.headers.get("Origin")!==ORIGIN)return reply({error:"origin_not_allowed"},403);
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
     if(path==="/"&&request.method==="GET")return reply({service:"Atlas AI",status:"online"});
-    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather"].includes(path))return reply({error:"not_found"},404);
+    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather","/v1/transcribe"].includes(path))return reply({error:"not_found"},404);
     if((path==="/v1/fallback/status"&&request.method!=="GET")||(path!=="/v1/fallback/status"&&request.method!=="POST"))return reply({error:"method_not_allowed"},405);
     if(!env.ATLAS_ACCESS_TOKEN)return reply({error:"Missing configuration"},503);
     if(!await authorized(request,env))return reply({error:"Unauthorized"},401);
@@ -185,6 +216,7 @@ export function createHandler(upstream=fetch,clock=Date.now){
       if(path==="/v1/fallback/status")return await status(env,clock());
       if(path==="/v1/fallback")return await askBackup(request,env,upstream,clock);
       if(path==="/v1/weather")return await weatherRoute(request,env,upstream,clock);
+      if(path==="/v1/transcribe")return await transcribe(request,env,upstream,clock);
       if(!env.GEMINI_API_KEY)return reply({error:"Missing configuration"},503);
       const now=clock();
       const r=await upstream("https://generativelanguage.googleapis.com/v1alpha/auth_tokens",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({uses:1,expireTime:new Date(now+1800000).toISOString(),newSessionExpireTime:new Date(now+60000).toISOString()}),redirect:"error",signal:AbortSignal.timeout(10000)});
