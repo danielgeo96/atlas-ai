@@ -143,14 +143,18 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             if cancelled():raise TurnCancelled()
             local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
-            if "מזג אוויר" in q or "מזג האוויר" in q or "מטרייה" in q:
-                local=weather.answer() if q.rstrip("?!.,") in ("מה מזג האוויר","מה מזג אוויר","מה מזג האוויר היום","מה מזג האוויר עכשיו","כדאי לקחת מטרייה היום","מה מזג האוויר היום ב"+weather.label,"מה מזג האוויר ב"+weather.label) else "כרגע אני יודע לבדוק רק את מזג האוויר הנוכחי והיום במיקום שהוגדר."
-            m=re.fullmatch(r"(?:חפש|תחפש) (?:בוויקיפדיה|בויקיפדיה) (.+)",q)
-            if m:
-                result=research.search(m[1]);return {**result,"provider":"research","simulated":False}
-            m=re.fullmatch(r"(?:חפש|תחפש) באינטרנט (.+)",q)
-            if m:
-                result=web_research.search(m[1]);return {**result,"provider":"research","simulated":False}
+            # A local action may already have executed; do not overwrite its result
+            # or send its private payload to an external lookup.
+            if local is not None:
+                return {"text":local,"provider":"local","simulated":bool("בסימולציה" in local)}
+            local=weather.intent(q)
+            if local is None:
+                m=re.fullmatch(r"(?:חפש|תחפש) (?:בוויקיפדיה|בויקיפדיה) (.+)",q)
+                if m:
+                    result=research.search(m[1]);return {**result,"provider":"research","simulated":False}
+                m=re.fullmatch(r"(?:חפש|תחפש) באינטרנט (.+)",q)
+                if m:
+                    result=web_research.search(m[1]);return {**result,"provider":"research","simulated":False}
             if local is None and state.setting("learning","no")=="yes" and re.fullmatch(r"אני (?:אוהב|אוהבת|מעדיף|מעדיפה) .{1,100}",q):
                 local="הבנתי. אם תרצה שאזכור את ההעדפה הזאת, אמור: תזכור ש"+q+"."
             if local is not None:
