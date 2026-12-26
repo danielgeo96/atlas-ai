@@ -29,3 +29,15 @@ const questionWav=sandbox.wave([pcm],16000);assert.equal(new DataView(questionWa
 
 let history=[];for(let i=0;i<6;i++)history=sandbox.keepHistory(history,"q"+i,"a".repeat(700));assert.equal(history.length,4);assert.equal(history[0].user,"q2");assert.equal(history[0].assistant.length,500);assert.equal(sandbox.historyTurns(history).length,8);assert.equal(sandbox.keepHistory(history,"","answer"),history);
 assert.equal(sandbox.mayRetryPrimary({autoReturn:true,ready:true,busy:false,deadline:40000},0,0),true);assert.equal(sandbox.mayRetryPrimary({autoReturn:false,ready:true,deadline:40000},0,0),false);assert.equal(sandbox.mayRetryPrimary({autoReturn:true,ready:true,deadline:10000},0,0),false);
+
+const demo=sandbox.newPersonalDemo();
+assert(sandbox.applyPersonalCommand(demo,'תוסיף חלב לרשימת הקניות').includes('חלב'));
+sandbox.applyPersonalCommand(demo,'תוסיף חלב לרשימת הקניות');assert.equal(demo.shopping.length,1);
+sandbox.applyPersonalCommand(demo,'סמן שקניתי חלב');assert.equal(demo.shopping[0].done,true);
+sandbox.applyPersonalCommand(demo,'תוסיף חלב לרשימת הקניות');assert.equal(demo.shopping[0].done,false);
+sandbox.applyPersonalCommand(demo,'תוסיף משימה לשטוף רכב');assert.equal(demo.tasks[0].text,'לשטוף רכב');
+sandbox.applyPersonalCommand(demo,'תזכור שאני אוהב קפה');assert.equal(demo.memories[0].text,'אני אוהב קפה');
+sandbox.applyPersonalCommand(demo,'תזכיר לי בעוד 1 דקה לצאת',1000);assert.equal(demo.reminders[0].due,61000);
+assert(![...storage.values()].some(v=>String(v).includes('חלב')));
+assert.equal(sandbox.newPersonalDemo().shopping.length,0);
+console.log('Local organizer: shopping, tasks, memory, reminders and isolation passed');
