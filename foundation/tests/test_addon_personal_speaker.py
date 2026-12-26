@@ -95,6 +95,57 @@ class AddonPersonalSpeaker(unittest.TestCase):
         self.assertFalse(self.state.memories())
         self.assertIsNone(clock_time(now.date(),25,0,ZoneInfo(z)))
 
+    def test_calendar_mock_owner_only_and_explicit_confirmation(self):
+        from foundation.calendar import Calendar
+        calls=[]
+        def handler(req):
+            calls.append((req.url.path, json.loads(req.content)))
+            if req.url.path.endswith("get_events"):
+                return httpx.Response(200,json={"service_response":{"calendar.test":{"events":[{"summary":"private-calendar-example","start":"2027-01-02","end":"2027-01-03","description":"not forwarded"}]}}})
+            return httpx.Response(200,json=[])
+        h=Home(self.state,[Device("light.test","test","off",())],httpx.Client(transport=httpx.MockTransport(handler)),"https://ha.test","secret")
+        self.addCleanup(h.client.close)
+        calendar=Calendar(h,"calendar.test",writes=True)
+        profiles=Profiles(self.state,self.token,[{"id":"guest","label":"Guest","token":"g"*40}])
+        seen=[]
+        router=Router([Provider("live",20,lambda text:seen.append(text) or "answer",simulated=False,free_confirmed=True)],Usage(self.path))
+        with TestClient(build_app(router,self.token,state=self.state,home=h,profiles=profiles,calendar=calendar)) as c:
+            guest={"Authorization":"Bearer "+"g"*40}
+            self.assertEqual(c.get("/v1/calendar",headers=guest).status_code,403)
+            self.assertEqual(c.post("/v1/chat",headers=guest,json={"text":"מה יש לי ביומן היום"}).json()["provider"],"local")
+            self.assertEqual(calls,[])
+            response=c.post("/v1/chat",headers=self.headers,json={"text":"מה יש לי ביומן היום"}).json()
+            self.assertIn("private-calendar-example",response["text"])
+            c.post("/v1/chat",headers=self.headers,json={"text":"שאלה כללית"})
+            self.assertNotIn("private-calendar-example",seen[-1])
+            start=datetime.now(timezone.utc)+timedelta(days=1)
+            body={"title":"test event","start":start.isoformat(),"end":(start+timedelta(hours=1)).isoformat()}
+            draft=c.post("/v1/calendar/prepare",headers=self.headers,json=body).json()
+            self.assertEqual(draft["status"],"confirmation_required")
+            self.assertEqual(len(calls),1)
+            self.assertEqual(c.post("/v1/calendar/confirm",headers=guest,json={"confirmation":draft["confirmation"]}).status_code,403)
+            self.assertEqual(c.post("/v1/calendar/confirm",headers=self.headers,json={"confirmation":draft["confirmation"]}).json()["status"],"submitted")
+            self.assertEqual(calls[-1][0],"/api/services/google/create_event")
+            self.assertEqual(c.post("/v1/calendar/confirm",headers=self.headers,json={"confirmation":draft["confirmation"]}).status_code,422)
+            self.assertEqual(len(calls),2)
+
+    def test_timers_and_recurring_voice(self):
+        z="Asia/Jerusalem"
+        self.assertIn("הפעלתי",personal_intent("שים טיימר ל-5 דקות בשם פסטה",self.state,z))
+        self.assertEqual(self.state.reminders()[0]["kind"],"timer")
+        self.assertIn("פסטה",personal_intent("מה הטיימרים שלי",self.state,z))
+        self.assertIn("ביטלתי",personal_intent("בטל טיימר פסטה",self.state,z))
+        self.assertEqual(self.state.reminders(),[])
+        self.assertIn("חוזרת",personal_intent("תזכיר לי כל יום ב-08:30 לשתות מים",self.state,z))
+        self.assertEqual(self.state.reminders()[0]["repeat_zone"],z)
+        self.assertEqual(self.state.reminders()[0]["repeat_days"],1)
+        from foundation.state import next_recurrence
+        before=datetime(2026,3,27,7,30,tzinfo=timezone.utc)
+        after=datetime(2026,3,28,7,31,tzinfo=timezone.utc)
+        value=next_recurrence(before,1,"Europe/Berlin",after)
+        self.assertEqual(value.astimezone(ZoneInfo("Europe/Berlin")).hour,8)
+        self.assertEqual(value.astimezone(ZoneInfo("Europe/Berlin")).minute,30)
+
     def test_speaker_lease_and_stop(self):
         calls=[]
         def respond(req):
