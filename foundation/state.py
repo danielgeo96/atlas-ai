@@ -27,6 +27,8 @@ class State:
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
+            cols={r[1] for r in c.execute("PRAGMA table_info(reminders)")}
+            if "repeat_days" not in cols: c.execute("ALTER TABLE reminders ADD COLUMN repeat_days INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def db(self):
@@ -76,20 +78,35 @@ class State:
     def reminders(self):
         return self.rows("SELECT * FROM reminders ORDER BY due")
 
-    def add_reminder(self,text,due):
+    def add_reminder(self,text,due,repeat_days=0):
         text=text.strip()
         if not text or len(text)>500: raise ValueError("Invalid reminder")
         stamp=utc(due)
         if due<=now(): raise ValueError("Reminder must be in the future")
+        if repeat_days not in (0,1,7): raise ValueError("Unsupported recurrence")
         ident=uuid.uuid4().hex
-        self.execute("INSERT INTO reminders(id,text,due) VALUES(?,?,?)",(ident,text,stamp))
-        return {"id":ident,"text":text,"due":stamp,"ack":0}
+        self.execute("INSERT INTO reminders(id,text,due,repeat_days) VALUES(?,?,?,?)",(ident,text,stamp,repeat_days))
+        return {"id":ident,"text":text,"due":stamp,"ack":0,"repeat_days":repeat_days}
 
     def due(self, at=None):
         return self.rows("SELECT * FROM reminders WHERE ack=0 AND due<=? ORDER BY due",(utc(at or now()),))
 
     def acknowledge(self, ident):
-        return self.execute("UPDATE reminders SET ack=1 WHERE id=? AND ack=0",(ident,))==1
+        from datetime import timedelta
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT due,repeat_days FROM reminders WHERE id=? AND ack=0",(ident,)).fetchone()
+            if row is None: return False
+            if row["repeat_days"]:
+                due=datetime.fromisoformat(row["due"])
+                if due>now(): return False
+                step=timedelta(days=row["repeat_days"])
+                elapsed=now()-due
+                due+=step*(elapsed//step+1)
+                c.execute("UPDATE reminders SET due=? WHERE id=?",(utc(due),ident))
+            else:
+                c.execute("UPDATE reminders SET ack=1 WHERE id=?",(ident,))
+            return True
 
     def cancel_reminder(self, ident):
         return self.execute("DELETE FROM reminders WHERE id=?",(ident,))==1
