@@ -62,7 +62,7 @@ Audio is not written to disk by Atlas. Provider retention policies still apply.
 Local cap: 40 STT requests/day, 200,000 UTF-16 text units/month for TTS; official
 audio duration quotas are separate. Browser secure context and microphone permission
 are required. This is push-to-talk, not continuous listening or wake-word support.
-Voice quality and iPhone compatibility must be tested with actual credentials.
+Voice quality and iPhone compatibility must be tested with actual credentials. Browser and Docker runtime validation were blocked by missing working Chromium/Docker in the test environment.
 
 ## Home Assistant (OFF by default)
 Set `ATLAS_HA_ENABLED=yes` and supply private URL/token and an explicit device
@@ -78,7 +78,7 @@ the response is unverified, not success. No retries on uncertain writes.
 Prefer HTTPS; trusted LAN HTTP requires explicit configuration and is not encrypted.
 
 ## Privacy and context
-Memory is stored only on explicit request via dashboard. Browser session context is
+Memory is stored only on explicit request via dashboard or a recognized Hebrew memory command. Browser session context is
 limited to six short turns, in process, per session, and expires after 30 minutes.
 Sending stored memories to a cloud model requires the explicit chat checkbox.
 Cloud messages which use memory can remain in the temporary conversation history;
@@ -99,7 +99,7 @@ implemented by this prototype. Keep it private; do not share access token.
 | T06 | Voice | STT/TTS adapters and push-to-talk UI; full duplex, VAD, wake word and live audio validation pending |
 | T07 | Smart home | Mock and guarded REST adapter tested; actual home/entity verification pending |
 | T08 | Memory | Explicit CRUD, temporary chat context; automatic learning, multi-user isolation pending |
-| T09 | Tasks/reminders | Persistent CRUD, simple Hebrew relative reminder and due inbox; background delivery, recurrence pending |
+| T09 | Tasks/reminders | Persistent CRUD, simple Hebrew relative reminder, fixed UTC interval recurrence (24h/7d) and due inbox; background delivery and DST-aware calendar recurrence pending |
 | T10 | Current information | Local date/time, opt-in configured-location weather; search/calendar pending |
 | T11 | Mobile UI | Implemented, API and JS syntax checks passed; real browser/phone visual validation pending |
 | T12 | Hardware | Decision after voice validation; satellite/Assist integration pending |
