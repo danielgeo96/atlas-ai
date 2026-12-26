@@ -17,6 +17,11 @@ from .tools import local_intent
 from .voice import Voice
 from .context import Context
 from .weather import Weather
+from .profiles import Profiles, Profile
+from .notifications import Notifications
+from .research import Research, WebResearch
+from contextlib import asynccontextmanager
+import re
 
 
 class Message(BaseModel):
@@ -48,16 +53,27 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None) -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
-    app = FastAPI(title='Atlas Core Foundation', docs_url=None, redoc_url=None, openapi_url=None)
     state=state or State(router.usage.path)
     home=home or Home(state)
     voice=voice or Voice(state,router.usage,{})
     live=any(not p.simulated for p in router.providers)
     context=Context()
     weather=weather or Weather()
+    profiles=profiles or Profiles(state,token)
+    research=research or Research()
+    web_research=web_research or WebResearch()
+    notifications=Notifications(profiles,home,notify_ha)
+    class RestrictedHome:
+        devices={}
+    @asynccontextmanager
+    async def lifespan(app):
+        notifications.start()
+        try: yield
+        finally: notifications.stop()
+    app=FastAPI(title="Atlas Core Foundation",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 
     @app.middleware("http")
     async def headers(request,call_next):
@@ -69,9 +85,17 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         return r
 
     def authorize(authorization: str = Header(default='')):
-        expected = 'Bearer ' + token
-        if not secrets.compare_digest(authorization.encode(), expected.encode()):
-            raise HTTPException(401, 'Unauthorized')
+        profile=profiles.authenticate(authorization)
+        if profile is None: raise HTTPException(401,'Unauthorized')
+        return profile
+
+    def admin(profile:Profile=Depends(authorize)):
+        if not profile.admin: raise HTTPException(403,'Admin required')
+        return profile
+
+    def home_user(profile:Profile=Depends(authorize)):
+        if not profile.home_access: raise HTTPException(403,'Home permission required')
+        return profile
 
     protected=[Depends(authorize)]
 
@@ -83,101 +107,126 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     def javascript():
         return FileResponse(Path(__file__).with_name("web")/"app.js",media_type="application/javascript")
 
+    @app.get('/vad.js')
+    def detector():
+        return FileResponse(Path(__file__).with_name('web')/'vad.js',media_type='application/javascript')
+
     @app.get('/health')
     def health():
         return {'status':'ok','mode':'live' if live else 'simulation'}
 
     @app.get('/v1/status',dependencies=protected)
-    def status():
-        return {"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"timezone":zone,"providers":[{"name":p.name,"local_daily_limit":p.daily_limit,"simulated":p.simulated} for p in router.providers]}
+    def status(profile:Profile=Depends(authorize)):
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"timezone":zone,"providers":[{"name":p.name,"local_daily_limit":p.daily_limit,"simulated":p.simulated} for p in router.providers]}
 
     @app.post('/v1/chat', dependencies=protected)
-    def chat(message: Message, x_atlas_session: str = Header(default="")):
+    def chat(message: Message, x_atlas_session: str = Header(default=""), profile:Profile=Depends(authorize)):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
+        session=profile.id+":"+x_atlas_session if x_atlas_session else ""
+        state=profile.state
         try:
-            local=local_intent(message.text,state,home,zone)
+            local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
             if "מזג אוויר" in q or "מזג האוויר" in q or "מטרייה" in q:
                 local=weather.answer() if q.rstrip("?!.,") in ("מה מזג האוויר","מה מזג אוויר","מה מזג האוויר היום","מה מזג האוויר עכשיו","כדאי לקחת מטרייה היום","מה מזג האוויר היום ב"+weather.label,"מה מזג האוויר ב"+weather.label) else "כרגע אני יודע לבדוק רק את מזג האוויר הנוכחי והיום במיקום שהוגדר."
+            m=re.fullmatch(r"(?:חפש|תחפש) (?:בוויקיפדיה|בויקיפדיה) (.+)",q)
+            if m:
+                result=research.search(m[1]);return {**result,"provider":"research","simulated":False}
+            m=re.fullmatch(r"(?:חפש|תחפש) באינטרנט (.+)",q)
+            if m:
+                result=web_research.search(m[1]);return {**result,"provider":"research","simulated":False}
+            if local is None and state.setting("learning","no")=="yes" and re.fullmatch(r"אני (?:אוהב|אוהבת|מעדיף|מעדיפה) .{1,100}",q):
+                local="הבנתי. אם תרצה שאזכור את ההעדפה הזאת, אמור: תזכור ש"+q+"."
             if local is not None:
-                context.append(x_atlas_session,q,local)
+                context.append(session,q,local)
                 return {"text":local,"provider":"local","simulated":bool("בסימולציה" in local)}
-            prompt=context.prompt(x_atlas_session,q,state.memories() if message.use_memory else ()) if live else q
+            tone=state.setting("tone","warm")
+            preferences={"warm":"סגנון חם ונעים","brief":"סגנון קצר וענייני","detailed":"סגנון מפורט ובהיר"}
+            prompt=context.prompt(session,q,state.memories() if message.use_memory else ()) if live else q
+            if live and len(prompt)<3900:prompt=preferences.get(tone,preferences["warm"])+"\n"+prompt
             answer=router.ask(prompt)
-            context.append(x_atlas_session,q,answer.text)
+            context.append(session,q,answer.text)
             return asdict(answer)
         except ValueError: raise HTTPException(422, 'Invalid message') from None
         except Unavailable: raise HTTPException(503, 'No provider available within local limits') from None
 
     @app.get('/v1/usage', dependencies=protected)
-    def usage():
+    def usage(profile:Profile=Depends(admin)):
         return {'source':'local_estimate' if live else 'local_simulation','day_utc':router.usage.day(),'attempts':router.usage.today(),'monthly':router.usage.monthly()}
 
     @app.get('/v1/memories',dependencies=protected)
-    def memories(): return state.memories()
+    def memories(profile:Profile=Depends(authorize)): return profile.state.memories()
 
     @app.post('/v1/memories',dependencies=protected)
-    def memory(body: Memory):
+    def memory(body: Memory,profile:Profile=Depends(authorize)):
+        state=profile.state
         try: return state.remember(body.label,body.content)
         except ValueError: raise HTTPException(422,"Invalid memory") from None
 
     @app.delete('/v1/memories/{ident}',dependencies=protected)
-    def forget(ident:str):
+    def forget(ident:str,profile:Profile=Depends(authorize)):
+        state=profile.state
         if not state.delete_memory(ident): raise HTTPException(404,"Not found")
         return {"deleted":True}
 
     @app.get('/v1/tasks',dependencies=protected)
-    def tasks(): return state.tasks()
+    def tasks(profile:Profile=Depends(authorize)): return profile.state.tasks()
 
     @app.post('/v1/tasks',dependencies=protected)
-    def task(body:Message):
+    def task(body:Message,profile:Profile=Depends(authorize)):
+        state=profile.state
         try: return state.add_task(body.text)
         except ValueError: raise HTTPException(422,"Invalid task") from None
 
     @app.patch('/v1/tasks/{ident}',dependencies=protected)
-    def finish_task(ident:str,body:Done):
+    def finish_task(ident:str,body:Done,profile:Profile=Depends(authorize)):
+        state=profile.state
         if not state.finish_task(ident,body.done): raise HTTPException(404,"Not found")
         return {"updated":True}
 
     @app.delete('/v1/tasks/{ident}',dependencies=protected)
-    def delete_task(ident:str):
+    def delete_task(ident:str,profile:Profile=Depends(authorize)):
+        state=profile.state
         if not state.delete_task(ident): raise HTTPException(404,"Not found")
         return {"deleted":True}
 
     @app.get('/v1/reminders',dependencies=protected)
-    def reminders(): return state.reminders()
+    def reminders(profile:Profile=Depends(authorize)): return profile.state.reminders()
 
     @app.get('/v1/reminders/due',dependencies=protected)
-    def due(): return state.due()
+    def due(profile:Profile=Depends(authorize)): return profile.state.due()
 
     @app.post('/v1/reminders',dependencies=protected)
-    def reminder(body:Reminder):
+    def reminder(body:Reminder,profile:Profile=Depends(authorize)):
+        state=profile.state
         try: return state.add_reminder(body.text,body.due,body.repeat_days)
         except ValueError: raise HTTPException(422,"Invalid reminder") from None
 
     @app.post('/v1/reminders/{ident}/ack',dependencies=protected)
-    def ack(ident:str):
+    def ack(ident:str,profile:Profile=Depends(authorize)):
+        state=profile.state
         if not state.acknowledge(ident): raise HTTPException(404,"Not found")
         return {"acknowledged":True}
 
     @app.delete('/v1/reminders/{ident}',dependencies=protected)
-    def cancel(ident:str):
+    def cancel(ident:str,profile:Profile=Depends(authorize)):
+        state=profile.state
         if not state.cancel_reminder(ident): raise HTTPException(404,"Not found")
         return {"deleted":True}
 
     @app.get('/v1/home',dependencies=protected)
-    def devices():
+    def devices(profile:Profile=Depends(home_user)):
         try: return home.list()
         except HomeError: raise HTTPException(503,"Home unavailable") from None
 
     @app.post('/v1/home/command',dependencies=protected)
-    def command(body:Command):
-        try: return home.command(body.entity,body.action)
+    def command(body:Command,profile:Profile=Depends(home_user)):
+        try: return home.command(body.entity,body.action,actor=profile.id)
         except HomeError: raise HTTPException(422,"Action rejected or unverified") from None
 
     @app.post('/v1/home/confirm',dependencies=protected)
-    def confirm(body:Confirmation):
-        try: return home.confirm(body.confirmation)
+    def confirm(body:Confirmation,profile:Profile=Depends(home_user)):
+        try: return home.confirm(body.confirmation,actor=profile.id)
         except HomeError: raise HTTPException(422,"Confirmation rejected or unverified") from None
 
     @app.post('/v1/voice/transcribe',dependencies=protected)
@@ -200,7 +249,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         except Unavailable: raise HTTPException(503,"Speech synthesis unavailable") from None
 
     @app.get('/v1/usage/export',dependencies=protected)
-    def export_usage():
+    def export_usage(profile:Profile=Depends(admin)):
         import csv, io
         out=io.StringIO()
         writer=csv.writer(out)
@@ -209,6 +258,31 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             for row in con.execute("SELECT day,provider,status,duration_ms,model,input_tokens,output_tokens FROM attempts ORDER BY id"):
                 writer.writerow(row)
         return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=atlas-usage.csv"})
+
+    @app.get("/v1/notifications",dependencies=protected)
+    def inbox(profile:Profile=Depends(authorize)):
+        return notifications.list(profile)
+
+    @app.post("/v1/notifications/{ident}/dismiss",dependencies=protected)
+    def dismiss(ident:str,profile:Profile=Depends(authorize)):
+        if not notifications.dismiss(profile,ident):raise HTTPException(404,"Not found")
+        return {"dismissed":True}
+
+    @app.get("/v1/preferences",dependencies=protected)
+    def preferences(profile:Profile=Depends(authorize)):
+        return {"tone":profile.state.setting("tone","warm"),"learning":profile.state.setting("learning","no")=="yes"}
+
+    @app.put("/v1/preferences",dependencies=protected)
+    def set_preferences(body:dict,profile:Profile=Depends(authorize)):
+        if set(body)-{"tone","learning"} or not body or ("tone" in body and body["tone"] not in ("warm","brief","detailed")) or ("learning" in body and not isinstance(body["learning"],bool)):raise HTTPException(422,"Invalid preference")
+        if "tone" in body:profile.state.set_setting("tone",body["tone"])
+        if "learning" in body:profile.state.set_setting("learning","yes" if body["learning"] else "no")
+        return {"saved":True}
+
+    @app.post("/v1/research",dependencies=protected)
+    def lookup(body:Message,profile:Profile=Depends(authorize)):
+        try:return research.search(body.text)
+        except ValueError:raise HTTPException(422,"Invalid query") from None
 
     return app
 
@@ -220,4 +294,4 @@ def create_app():
     state=State(db)
     providers=configured_providers()
     router=Router(providers,Usage(db)) if providers else demo_router(db)
-    return build_app(router,token,state=state,home=configured_home(state,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")))
+    return build_app(router,token,state=state,home=configured_home(state,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"))
