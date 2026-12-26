@@ -15,7 +15,7 @@ try:
         page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        page.add_init_script("""window.fallbackCalls=0;Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{lang:'he-IL',localService:true}],speak:u=>{document.body.dataset.spoken=u.text;},cancel:()=>{document.body.dataset.cancelled='yes';}},configurable:true});window.SpeechSynthesisUtterance=class{constructor(t){this.text=t;}};window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/weather'))return {ok:true,json:async()=>({text:'תחזית אמיתית לדוגמה',provider:'weather'})};if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[]})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:window.backupBody.text.includes('מזג')?'תחזית לדוגמה':'תשובת גיבוי',provider:window.backupBody.text.includes('מזג')?'weather':'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
+        page.add_init_script("""window.fallbackCalls=0;window.sttCalls=0;Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{lang:'he-IL',localService:true}],speak:u=>{document.body.dataset.spoken=u.text;},cancel:()=>{document.body.dataset.cancelled='yes';}},configurable:true});window.SpeechSynthesisUtterance=class{constructor(t){this.text=t;}};window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/transcribe')){window.sttCalls++;window.sttBytes=options.body.byteLength;return {ok:true,json:async()=>({text:'שלום מה נשמע',provider:'groq-stt'})};}if(String(url).endsWith('/v1/weather'))return {ok:true,json:async()=>({text:'תחזית אמיתית לדוגמה',provider:'weather'})};if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[],voice:{enabled:true,limit:20,attempts:0}})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:window.backupBody.text.includes('מזג')?'תחזית לדוגמה':'תשובת גיבוי',provider:window.backupBody.text.includes('מזג')?'weather':'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
           window.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;this.bufferedAmount=0;window.socket=this;setTimeout(()=>this.onopen?.(),10)}
             send(s){let m=JSON.parse(s);if(m.setup){window.setup=m.setup;setTimeout(()=>this.onmessage?.({data:JSON.stringify({setupComplete:{}})}),10)}
               if(m.toolResponse){window.toolResponse=m.toolResponse;document.body.dataset.toolResponse=m.toolResponse.functionResponses[0].response.result;}if(m.realtimeInput?.text){this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
@@ -43,6 +43,7 @@ try:
         assert "לאשר" in page.locator("#error").inner_text()
         assert page.evaluate("window.fallbackCalls")==0
         page.locator("#allowFallback").check()
+        page.locator("#allowBackupMic").check()
         page.locator("#textStart").click()
         expect(page.locator("#text")).to_be_enabled()
         page.evaluate("window.socket.onmessage({data:JSON.stringify({error:{code:429,status:'RESOURCE_EXHAUSTED'}})})")
@@ -61,6 +62,34 @@ try:
         page.locator("#send").click()
         expect(page.locator("#state")).to_have_text(re.compile("תחזית מזג אוויר"))
         expect(page.locator("#transcript")).to_contain_text("תחזית לדוגמה")
+        # Simulate microphone frames, assert explicit consent, review-before-send and cancellation.
+        page.evaluate("""() => {
+          window.stoppedTracks=0;
+          Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{stop:()=>window.stoppedTracks++}]})},configurable:true});
+          window.AudioContext=class {constructor(){this.sampleRate=16000;this.destination={};}resume(){return Promise.resolve();}close(){return Promise.resolve();}
+            createMediaStreamSource(){return {connect(){},disconnect(){}};}
+            createScriptProcessor(){return window.captureProcessor={connect(){},disconnect(){}};}
+          };
+        }""")
+        expect(page.locator("#backupRecord")).to_be_enabled()
+        page.locator("#backupRecord").click()
+        expect(page.locator("#state")).to_have_text("מקליט שאלה")
+        page.locator("#backupCancel").click()
+        assert page.evaluate("window.sttCalls")==0
+        assert page.evaluate("window.stoppedTracks")==1
+        page.locator("#backupRecord").click()
+        expect(page.locator("#state")).to_have_text("מקליט שאלה")
+        page.evaluate("() => {for(let i=0;i<3;i++) window.captureProcessor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(4096).fill(.05)}});}")
+        page.locator("#backupRecord").click()
+        expect(page.locator("#text")).to_have_value("שלום מה נשמע")
+        expect(page.locator("#send")).to_be_enabled()
+        assert page.evaluate("window.sttCalls")==1
+        assert page.evaluate("window.sttBytes")==24620
+        assert page.evaluate("window.stoppedTracks")==2
+        assert page.evaluate("window.fallbackCalls")==2
+        page.locator("#send").click()
+        expect(page.locator("#state")).to_have_text(re.compile("groq"))
+        assert page.evaluate("window.fallbackCalls")==3
         page.locator("#stop").click()
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth===window.innerWidth")
