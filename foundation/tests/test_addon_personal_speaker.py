@@ -138,7 +138,7 @@ class AddonPersonalSpeaker(unittest.TestCase):
     def test_live_voice_light_opt_in_only_and_profile(self):
         from foundation.home import configured_home,HomeError
         from foundation.tools import local_intent
-        env={"ATLAS_HA_ENABLED":"yes","ATLAS_HA_URL":"https://ha.test","ATLAS_HA_TOKEN":"fake","ATLAS_HA_DEVICES":json.dumps([{"id":"light.test","label":"אור בסלון","commands":["on","off"],"voice_commands":["on"]}]),"ATLAS_HA_WRITES_CONFIRMED":"yes"}
+        env={"ATLAS_HA_ENABLED":"yes","ATLAS_HA_URL":"https://ha.test","ATLAS_HA_TOKEN":"fake","ATLAS_HA_DEVICES":json.dumps([{"id":"light.test","label":"אור בסלון","commands":["on","off"],"voice_commands":["on"],"aliases":["תאורת סלון"]}]),"ATLAS_HA_WRITES_CONFIRMED":"yes"}
         read_only_voice=configured_home(self.state,env)
         self.assertEqual(read_only_voice.devices["light.test"].voice_commands,())
         read_only_voice.client.close()
@@ -149,7 +149,7 @@ class AddonPersonalSpeaker(unittest.TestCase):
             if req.method=="POST":actions.append(req.url.path);return httpx.Response(200,json=[])
             return httpx.Response(200,json={"state":"on"})
         h.client=httpx.Client(transport=httpx.MockTransport(respond));self.addCleanup(h.client.close)
-        self.assertIn("הדלקתי",local_intent("תדליק אור בסלון",self.state,h,"Asia/Jerusalem"))
+        self.assertIn("הדלקתי",local_intent("תדליק את תאורת סלון",self.state,h,"Asia/Jerusalem"))
         self.assertEqual(actions,["/api/services/light/turn_on"])
         self.assertIn("אישור",local_intent("תכבה אור בסלון",self.state,h,"Asia/Jerusalem"))
         self.assertEqual(h.command("light.test","on")["status"],"confirmation_required")
