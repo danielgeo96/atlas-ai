@@ -63,6 +63,39 @@ def personal_intent(q,state,zone,now=None):
         items=[v for v in state.memories() if v["label"]==target or v["content"]==target]
         if len(items)!=1:return "לא נמצא זיכרון אחד בשם הזה. אפשר לבחור זיכרון במסך הניהול."
         state.delete_memory(items[0]["id"]);return "מחקתי את הזיכרון המקומי."
+    # Timers remain in the durable local reminder inbox and do not need a model.
+    m=re.fullmatch(r"(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) טיימר ל[ -]?(\d{1,5}|[א-ת]+) (שניות|שנייה|שניה|דקות|דקה|שעות|שעה)(?: (?:בשם|ל) (.+))?",q)
+    if m:
+        n=m[1];unit=m[2];label=m[3] or "טיימר"
+        if unit in ("שניות","שנייה","שניה"):
+            value=int(n) if n.isdecimal() else NUMBERS.get(n,0)
+        else:
+            mins=relative_minutes(n,unit)
+            value=60*mins if mins is not None else 0
+        if not 1<=value<=86400:return "בחר טיימר בין שנייה ל-24 שעות."
+        due=current.astimezone(timezone.utc)+timedelta(seconds=value)
+        state.add_reminder(label,due,kind="timer")
+        return f"הפעלתי טיימר ל-{value} שניות: {label}."
+    m=re.fullmatch(r"(?:בטל|תבטל) טיימר(?: (.+))?",q)
+    if m:
+        items=[r for r in state.reminders() if r["kind"]=="timer" and not r["ack"] and (not m[1] or r["text"]==m[1])]
+        if len(items)!=1:return "לא נמצא טיימר אחד מתאים. ציין שם מדויק."
+        state.cancel_reminder(items[0]["id"]);return "ביטלתי את הטיימר."
+    if q in ("מה הטיימרים שלי","מה הטיימרים","כמה זמן נשאר בטיימר"):
+        items=[r for r in state.reminders() if r["kind"]=="timer" and not r["ack"]]
+        if not items:return "אין טיימרים פעילים."
+        return "טיימרים: "+"; ".join(f'{r["text"]} — {max(0,int((datetime.fromisoformat(r["due"])-current.astimezone(timezone.utc)).total_seconds()))} שניות' for r in items[:8])
+    if re.match(r"^(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) טיימר",q):return "אפשר לומר למשל: שים טיימר ל-5 דקות."
+    m=re.fullmatch(r"(?:תזכיר לי|תזכירי לי) (כל יום|כל שבוע) ב(?:שעה )?[- ]?(\d{1,2}):(\d{2}) (.+)",q)
+    if m:
+        repeat=1 if m[1]=="כל יום" else 7
+        due=clock_time(current.date(),int(m[2]),int(m[3]),z)
+        if not due:return "ציין שעה תקינה בפורמט 24 שעות."
+        if due.astimezone(timezone.utc)<=current.astimezone(timezone.utc):
+            due=clock_time(current.date()+timedelta(days=repeat),int(m[2]),int(m[3]),z)
+        if due is None:return "מועד התזכורת אינו חד משמעי; בחר שעה אחרת."
+        state.add_reminder(m[4],due,repeat_days=repeat,repeat_zone=zone)
+        return "קבעתי תזכורת חוזרת: "+m[4]+", "+m[1]+" בשעה "+due.strftime("%H:%M")+"."
     q=re.sub(r"^(תזכיר לי|תזכירי לי) עוד ",r"\1 בעוד ",q)
     single=re.fullmatch(r"(?:תזכיר לי|תזכירי לי) בעוד (דקה|שעה|יום) (.+)",q)
     if single:
@@ -83,7 +116,7 @@ def personal_intent(q,state,zone,now=None):
         state.add_reminder(m[4],due)
         return "קבעתי תזכורת: "+m[4]+", "+due.strftime("%d.%m בשעה %H:%M")+"."
     if q in ("מה התזכורות שלי","מה התזכורות","תראה לי תזכורות"):
-        items=[r for r in state.reminders() if not r["ack"]]
+        items=[r for r in state.reminders() if not r["ack"] and r["kind"]!="timer"]
         if not items:return "אין תזכורות פתוחות."
         entries=[r["text"]+" — "+datetime.fromisoformat(r["due"]).astimezone(z).strftime("%d.%m %H:%M") for r in items[:8]]
         return "התזכורות שלך: "+"; ".join(entries)+(f". ועוד {len(items)-8}." if len(items)>8 else ".")
