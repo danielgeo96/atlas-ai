@@ -108,6 +108,50 @@ class Features(unittest.TestCase):
         self.assertEqual(h.confirm(p["confirmation"])["status"],"unverified")
         self.assertEqual(calls,[("POST","/api/services/light/turn_on"),("GET","/api/states/light.test")])
 
+    def test_natural_home_commands_and_no_ambiguous_actions(self):
+        def ask(q):return self.req("POST","/v1/chat",{"text":q}).json()
+        self.assertIn("הדלקתי",ask("בבקשה תדליק את התאורה בסלון")["text"])
+        self.assertEqual(self.home.read("light.living_room"),"on")
+        self.assertIn("דולק",ask("האם האור בסלון דולק?")["text"])
+        self.assertIn("כיביתי",ask("תוכל לכבות את האורות בסלון בבקשה")["text"])
+        self.assertEqual(self.home.read("light.living_room"),"off")
+        self.assertIn("פתחתי",ask("תפתח את תריס המרפסת")["text"])
+        self.assertIn("פתוח",ask("מה מצב התריס במרפסת")["text"])
+        self.assertIn("אישור",ask("תדליק את האח החשמלי")["text"])
+        self.assertEqual(self.home.read("switch.heater"),"off")
+        self.assertIn("לא זיהיתי",ask("תדליק אור בסלון וגם במטבח")["text"])
+        self.assertEqual(self.home.read("light.living_room"),"off")
+        self.assertEqual(self.home.read("light.kitchen"),"off")
+        from foundation.tools import local_intent
+        h=Home(self.state,[
+            Device("light.one","אור אחד","off",("on","off"),aliases=("תאורה",)),
+            Device("light.two","אור שני","off",("on","off"),aliases=("תאורה",))])
+        self.assertIn("יותר ממכשיר אחד",local_intent("תדליק את התאורה",self.state,h,"Asia/Jerusalem"))
+        self.assertEqual([h.read(x) for x in h.devices],["off","off"])
+        self.assertIsNone(local_intent("האם הספרייה פתוחה",self.state,h,"Asia/Jerusalem"))
+        self.assertIsNone(local_intent("אל תדליק את התאורה",self.state,h,"Asia/Jerusalem"))
+
+    def test_device_unavailable_does_not_break_dashboard_and_no_false_success(self):
+        calls=[]
+        def handler(req):
+            calls.append((req.method,req.url.path))
+            if req.method=="POST":return httpx.Response(200,json=[])
+            if req.url.path.endswith("light.bad"):return httpx.Response(503)
+            return httpx.Response(200,json={"state":"on"})
+        c=httpx.Client(transport=httpx.MockTransport(handler))
+        self.addCleanup(c.close)
+        h=Home(self.state,[Device("light.bad","לא זמין","off",("on",),True),Device("light.good","זמין","off",())],c,"https://ha.test","token")
+        items=h.list()
+        self.assertFalse(items[0]["available"])
+        self.assertEqual(items[0]["state"],"unavailable")
+        self.assertTrue(items[1]["available"])
+        self.assertEqual(items[1]["state_label"],"דולק")
+        confirm=h.command("light.bad","on")
+        result=h.confirm(confirm["confirmation"])
+        self.assertEqual(result["status"],"unverified")
+        self.assertEqual(result["state"],"unavailable")
+        self.assertEqual(len([r for r in calls if r[0]=="POST"]),1)
+
     def test_cloud_disabled_and_reject_paid(self):
         self.assertEqual(configured_providers({}),[])
         with self.assertRaises(ValueError): cloud_provider("openrouter","paid/model","key",1,True)
