@@ -42,6 +42,9 @@ options:
   home_voice_writes_confirmed: false
   home_devices_json: "[]"
   profiles_json: "[]"
+  weather_lat: ""
+  weather_lon: ""
+  weather_label: ""
   wikipedia_enabled: false
   speaker_confirmed: false
   speaker_entity: ""
@@ -72,6 +75,9 @@ schema:
   home_voice_writes_confirmed: bool
   home_devices_json: str
   profiles_json: str
+  weather_lat: str?
+  weather_lon: str?
+  weather_label: str?
   wikipedia_enabled: bool
   speaker_confirmed: bool
   speaker_entity: str?
