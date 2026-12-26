@@ -1,5 +1,6 @@
 """Dependency-light Atlas foundation. No external traffic or home control by default."""
 from dataclasses import dataclass
+from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -19,17 +20,26 @@ class Answer:
 
 
 @dataclass(frozen=True)
+class Completion:
+    text: str
+    model: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True)
 class Provider:
     name: str
     daily_limit: int
-    complete: Callable[[str], str]
+    complete: Callable[[str], str | Completion]
     simulated: bool = True
+    free_confirmed: bool = False
 
     def __post_init__(self):
         if not self.name or self.daily_limit < 1:
             raise ValueError('Provider needs a name and a positive limit')
-        if not self.simulated:
-            raise ValueError('Live providers are disabled in this foundation')
+        if not self.simulated and not self.free_confirmed:
+            raise ValueError('Live provider requires explicit free-only confirmation')
 
 
 class Usage:
@@ -38,9 +48,14 @@ class Usage:
         with self._connect() as con:
             con.execute('CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY, day TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL, duration_ms INTEGER)')
             con.execute('CREATE INDEX IF NOT EXISTS attempts_day_provider ON attempts(day, provider)')
+            cols={r[1] for r in con.execute('PRAGMA table_info(attempts)')}
+            for col,kind in [('model','TEXT'),('input_tokens','INTEGER'),('output_tokens','INTEGER')]:
+                if col not in cols: con.execute('ALTER TABLE attempts ADD COLUMN '+col+' '+kind)
 
+    @contextmanager
     def _connect(self):
-        return sqlite3.connect(self.path, timeout=5)
+        with closing(sqlite3.connect(self.path, timeout=5)) as con:
+            with con: yield con
 
     @staticmethod
     def day():
@@ -56,14 +71,20 @@ class Usage:
                 return None
             return con.execute('INSERT INTO attempts(day,provider,status) VALUES(?,?,?)', (day, provider.name, 'reserved')).lastrowid
 
-    def finish(self, attempt: int, status: str, duration_ms: int):
+    def finish(self, attempt: int, status: str, duration_ms: int, completion=None):
         with self._connect() as con:
-            con.execute('UPDATE attempts SET status=?,duration_ms=? WHERE id=? AND status=?', (status, duration_ms, attempt, 'reserved'))
+            con.execute('UPDATE attempts SET status=?,duration_ms=?,model=?,input_tokens=?,output_tokens=? WHERE id=? AND status=?', (status, duration_ms, completion.model if completion else None, completion.input_tokens if completion else None, completion.output_tokens if completion else None, attempt, 'reserved'))
 
     def today(self):
+        return self.summary(self.day())
+
+    def monthly(self):
+        return self.summary(self.day()[:7])
+
+    def summary(self, prefix):
         with self._connect() as con:
-            rows = con.execute('SELECT provider,status,COUNT(*),AVG(duration_ms) FROM attempts WHERE day=? GROUP BY provider,status ORDER BY provider,status', (self.day(),)).fetchall()
-        return [{'provider': p, 'status': s, 'count': n, 'average_ms': round(ms, 1) if ms is not None else None} for p,s,n,ms in rows]
+            rows = con.execute('SELECT provider,status,COUNT(*),AVG(duration_ms),model,SUM(input_tokens),SUM(output_tokens) FROM attempts WHERE day LIKE ? GROUP BY provider,status,model ORDER BY provider,status,model', (prefix + "%",)).fetchall()
+        return [{'provider': p, 'status': s, 'count': n, 'average_ms': round(ms, 1) if ms is not None else None, 'model':model,'input_tokens':inp,'output_tokens':out} for p,s,n,ms,model,inp,out in rows]
 
 
 class Router:
@@ -83,8 +104,12 @@ class Router:
                 continue
             start = time.monotonic()
             status = 'failed'
+            completion = None
             try:
                 result = provider.complete(text)
+                if isinstance(result,Completion):
+                    completion=result
+                    result=result.text
                 if not isinstance(result, str) or not result.strip():
                     raise Unavailable('Empty response')
                 status = 'success'
@@ -92,7 +117,7 @@ class Router:
             except Unavailable:
                 pass
             finally:
-                self.usage.finish(ticket, status, round((time.monotonic() - start) * 1000))
+                self.usage.finish(ticket, status, round((time.monotonic() - start) * 1000),completion)
         raise Unavailable('No available provider within local budget')
 
 
