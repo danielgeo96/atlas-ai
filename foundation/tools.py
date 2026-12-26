@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import re
 from .core import Answer
 from .home import HomeError
+from .personal import personal_intent
 
 
 def local_intent(text,state,home,zone):
@@ -12,13 +13,8 @@ def local_intent(text,state,home,zone):
         return "עכשיו השעה "+datetime.now(ZoneInfo(zone)).strftime("%H:%M")
     if q in ("מה התאריך","איזה תאריך היום"):
         return "היום "+datetime.now(ZoneInfo(zone)).strftime("%d.%m.%Y")
-    m=re.fullmatch(r"(?:תזכיר לי|תזכירי לי) בעוד (\d{1,4}) (דקה|דקות|שעה|שעות) (.+)",q)
-    if m:
-        n=int(m[1])*(60 if m[2] in ("שעה","שעות") else 1)
-        if 1<=n<=10080:
-            state.add_reminder(m[3],datetime.now(ZoneInfo(zone))+timedelta(minutes=n))
-            return "קבעתי תזכורת: "+m[3]+f", בעוד {m[1]} {m[2]}."
-        return "זמן התזכורת אינו נתמך."
+    personal=personal_intent(q,state,zone)
+    if personal is not None:return personal
     m=re.fullmatch(r"(?:תוסיף משימה|הוסף משימה) (.+)",q)
     if m:
         state.add_task(m[1]); return "הוספתי משימה: "+m[1]
@@ -56,5 +52,5 @@ def local_intent(text,state,home,zone):
                 except HomeError:
                     return "לא ניתן לבצע את הפעולה."
     if q.startswith(("תדליק ","תכבה ","תפתח ","תסגור ","הדלק ","כבה ","פתח ","סגור ")): return "לא זיהיתי מכשיר מורשה מתאים. איזה מכשיר התכוונת?"
-    if q.startswith(("תזכיר לי ","תזכירי לי ")): return "אפשר כרגע לקבוע תזכורת יחסית בדקות או שעות, או לבחור מועד מדויק במסך הניהול."
+    if q.startswith(("תזכיר לי ","תזכירי לי ")): return "אפשר לקבוע תזכורת בעוד דקות, שעות או ימים, או לומר למשל: תזכיר לי מחר ב-08:30 לשתות מים."
     return None
