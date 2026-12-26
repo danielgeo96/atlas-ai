@@ -54,3 +54,15 @@ assert(sandbox.applyHomeDemo(hd,'תדליק את האח החשמלי').includes(
 assert.equal(hd[3].state,'off');
 sandbox.applyHomeDemo(hd,'תדליק אור בסלון וגם במטבח');assert.equal(hd[0].state,'off');assert.equal(hd[1].state,'off');
 console.log('Smart home demo: exact aliases, state, blocked sensitive actions and compound commands passed');
+
+const wd={name:'',until:0};
+assert.equal(sandbox.applyWakeDemo(wd,'מה השעה','אטלס',1000).event,'ignore');
+const woke=sandbox.applyWakeDemo(wd,'היי, אטלס! תזכיר לי ב-08:30','אטלס',1000);
+assert.equal(woke.event,'wake');assert.equal(woke.text,'תזכיר לי ב-08:30');
+assert.equal(sandbox.applyWakeDemo(wd,'מה השעה','אטלס',2000).event,'turn');
+assert.equal(sandbox.applyWakeDemo(wd,'סיים שיחה','אטלס',3000).event,'end');
+assert.equal(sandbox.applyWakeDemo(wd,'שלום אטלס','נובה',4000).event,'ignore');
+assert.equal(sandbox.applyWakeDemo(wd,'שלום נובה','נובה',4000).event,'wake');
+assert.equal(sandbox.applyWakeDemo(wd,'מה השעה','נובה',30001).event,'ignore');
+const timer=sandbox.newPersonalDemo();assert(sandbox.applyPersonalCommand(timer,'שים טיימר ל-5 שניות בשם תה',100).includes('טיימר'));assert.equal(timer.reminders[0].due,5100);
+console.log('Wake demo: exact name, original punctuation, followup, end, custom name and timeout passed');

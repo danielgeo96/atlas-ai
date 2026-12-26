@@ -21,6 +21,16 @@ try:
               if(m.clientContent)window.seedHistory=m.clientContent;if(m.toolResponse){window.toolResponse=m.toolResponse;document.body.dataset.toolResponse=m.toolResponse.functionResponses[0].response.result;}if(m.realtimeInput?.text){window.nativeQuestions.push(m.realtimeInput.text);this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
             close(){this.readyState=3}};""")
         page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
+        page.locator("#wakeDemoInput").fill("מה השעה")
+        page.locator("#wakeDemoSend").click()
+        expect(page.locator("#wakeDemoStatus")).to_have_text("ממתין למילת התעוררות")
+        page.locator("#wakeDemoInput").fill("היי אטלס, מה השעה")
+        page.locator("#wakeDemoSend").click()
+        expect(page.locator("#wakeDemoStatus")).to_have_text("שיחה פעילה (הדגמה)")
+        page.locator("#wakeDemoInput").fill("סיים שיחה")
+        page.locator("#wakeDemoSend").click()
+        expect(page.locator("#wakeDemoStatus")).to_have_text("ממתין למילת התעוררות")
+        assert page.evaluate("window.fallbackCalls")==0
         page.locator("#homeDemoCommand").fill("תדליק את התאורה בסלון")
         page.locator("#homeDemoSend").click()
         expect(page.locator("#homeDemoLiving")).to_have_text("דולק")
