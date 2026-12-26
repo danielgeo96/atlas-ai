@@ -1,12 +1,10 @@
-# Atlas Core — foundation (2026-12-26)
+# Atlas Core — functional development prototype
 
-This additive prototype is independent of the existing browser/Live API experiment.
-It implements a local FastAPI endpoint, simulated provider fallback, atomic local
-daily request caps, persisted usage summaries and token-gated chat/usage.
-It intentionally cannot call real AI services or control real devices.
-No chat text, audio, secrets or personal household details are stored in the usage DB.
+A standalone Hebrew-first assistant core added under `foundation/`. The original
+browser/Live API experiment remains unchanged. Default mode is completely simulated:
+no real household access, cloud calls, audio uploads, or billing.
 
-## Run locally (Python 3.12)
+## Local quick start (Python 3.12)
 From the repository root:
 
 ```sh
@@ -15,59 +13,107 @@ python -m venv .venv
 pip install -r foundation/requirements.txt
 export ATLAS_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export ATLAS_DB=/tmp/atlas-local.sqlite3
-python -m uvicorn foundation.api:create_app --factory --host 127.0.0.1 --port 8000
+umask 077
+python -m uvicorn foundation.api:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-In a second terminal using the same token, try GET /health (public, only demo status),
-POST /v1/chat with JSON {"text":"שלום"} and Authorization: Bearer TOKEN,
-and GET /v1/usage with the same header.
-Do not expose the prototype to the LAN or internet.
-Run tests: `python -m unittest discover -s foundation/tests -v`.
+Open http://127.0.0.1:8000 and use the token generated above. Only a public health
+check and static UI are unauthenticated. Every data/action endpoint requires the token.
+The dashboard includes chat, explicit memory management, tasks, reminders, simulated
+devices, usage and speech controls. No token is saved in browser storage.
+This is a single household administrator prototype, not an Internet-facing service.
 
-## Architecture decision
-- Existing Home Assistant remains unchanged and is responsible for device execution.
-- A separate lightweight Python process handles policy, orchestration, tools, usage and memory.
-- Use explicit per-provider configuration and independently check official account quotas.
-  Local UTC counters are NOT official provider quotas or proof of zero billing.
-  Live connections stay off until the account is confirmed free-only; no auto-upgrade.
-- Prefer local deterministic intents, then selected cloud text providers. The models
-  will propose typed actions, but Atlas validates permission, scope and confirmation.
-  Never execute arbitrary model-generated service names or URLs.
-- STT/TTS and voice hardware are separate adapters. Test Hebrew quality and latency
-  before choosing providers or buying hardware. Treat audio as private by default.
-- SQLite for durable reminders and explicitly approved memories (future migrations).
-  No persistent transcripts by default; redact logs. Multi-user isolation is future work.
-- Deployment on the existing Pi is preferred if profiling passes; otherwise separate
-  lightweight Pi is optional. HA OS installation packaging requires a hardware check.
-- No secrets or personal household details in this public repository.
+Tests: `python -m unittest discover -s foundation/tests -v` and
+`node --check foundation/web/app.js`. Tests use real SQLite and mocked HTTP; they do
+not contact any paid service or real devices.
 
-## Backlog and acceptance
-| ID | Task | Status | Acceptance |
-|---|---|---|---|
-| T01 | Existing experiment audit and architecture | Started | Preserve browser prototype; document constraints and migration |
-| T02 | Local core API and demo routing | Prototype tested | Auth, fallback, cap, persistence, no network |
-| T03 | Live LLM adapters and safe cost policy | Pending | Validated free-only accounts, explicit model allowlist, timeouts, 429/5xx fallback, no paid calls |
-| T04 | Provider usage and diagnostics | Partial | Local vs official counters separated, model/token/audio metrics when supplied, export, daily/monthly |
-| T05 | Hebrew quality evaluation | Pending | 30+ representative prompts; record accuracy and response latency |
-| T06 | Voice pipe | Pending | Hebrew STT/TTS; VAD, interruption, follow-up, privacy controls |
-| T07 | HA adapter + simulated home | Pending | Explicit allowlist, device names, read/write distinction, verification, confirmations |
-| T08 | Durable personal memory | Pending | Inspect/update/delete; no cross-user leakage; explicit consent |
-| T09 | Reminder and timer engine | Pending | Survive restart, correct timezone, cancel and retry, no duplicate execution |
-| T10 | Current-information tools | Pending | Weather, date/time, later web and calendar; source provenance, no fabricated results |
-| T11 | Mobile management interface | Pending | Usage, providers, permissions, memory, voice test, error status |
-| T12 | Voice satellite evaluation | Pending | Phone first; room audio, custom activation feasibility, measured latency |
-| T13 | Deployment & hardening | Pending | HA/Pi resource profiling, safe LAN auth/TLS, rate limits, backup, unattended restart |
-| T14 | Household acceptance | Pending | Hebrew command target 95%, timing targets measured, 20–30 daily conversations within allowed quotas |
+## Deployment preparation
+Docker Engine/Compose is required on a separate Linux host, or on a Pi with a supported
+Linux install. Home Assistant OS needs supported app packaging rather than arbitrary
+host Docker access; verify the existing installation before deciding.
+Copy `foundation/.env.example` to `foundation/.env`, set a generated strong token,
+and protect the file (chmod 600). Run `docker compose -f foundation/compose.yaml up -d --build`.
+The Compose port is bound to loopback by design, runs non-root and persists a named
+volume. For phone access, set up a private trusted HTTPS proxy or VPN deliberately.
+Do not expose the port publicly. Container build and actual Pi resources are unverified.
 
-## Test gate before purchasing hardware
-Use phone or existing audio source; compare Hebrew speakers and everyday phrases.
-Include room names, device names, code-switching, background TV, follow-up questions,
-cancelled actions, false activation, quota exhaustion and internet outage.
-Record end-to-end voice response (not just model time), transcript quality and tool
-success separately. No promise of Alexa-quality latency before measuring.
+Private backup on a local Python install:
+`python -m foundation.backup /path/to/atlas.sqlite3 /private/path/backup.sqlite3`.
+The backup must not exist; the tool validates integrity. To restore stop the service,
+preserve the current DB and replace with the validated backup; restart and verify.
+Contains personal data, so keep it private and encrypted at rest if appropriate.
 
-## Needed later from the owner
-Pi model/RAM, deployment preference, chosen free accounts/API keys (set privately in
-environment/secret storage), HA test credentials and allowed entities, consent and
-voice preference. Never put keys in a message, repository, or frontend bundle.
-No household installation or provider account configuration has been performed.
+## Real provider configuration (OFF by default)
+After checking account billing settings and official quotas, optionally set
+`ATLAS_LIVE_PROVIDERS=groq,openrouter` (omit unavailable providers), configure keys
+and explicitly confirm free-only plan for each. Groq allowlists two models;
+OpenRouter requires an explicit model ID ending in :free. No paid fallback models.
+A failed attempt counts against local caps; fallback is performed in Atlas.
+Local counters are NOT official provider quota/billing information. Groq's API key
+does not by itself prove a free plan. Azure must be an actual F0 resource.
+Disable billing/automatic replenishment and check caps in the provider dashboards.
+The application cannot guarantee future third-party pricing or detect all usage
+from other applications on the same account. Do not enable a paid account.
+
+Groq Whisper STT and Azure Hebrew TTS are opt-in. The browser records only after
+a user presses the microphone, stops after 30 seconds, sends a bounded clip to Atlas,
+and shows its transcription for review. Speech synthesis sends text to Azure.
+Audio is not written to disk by Atlas. Provider retention policies still apply.
+Local cap: 40 STT requests/day, 200,000 UTF-16 text units/month for TTS; official
+audio duration quotas are separate. Browser secure context and microphone permission
+are required. This is push-to-talk, not continuous listening or wake-word support.
+Voice quality and iPhone compatibility must be tested with actual credentials.
+
+## Home Assistant (OFF by default)
+Set `ATLAS_HA_ENABLED=yes` and supply private URL/token and an explicit device
+allowlist only after reviewing the deployment. Set `ATLAS_HA_WRITES_CONFIRMED=yes`
+only after read-only tests. Every live write requires a one-use, expiring confirmation.
+Example (generic demo entity):
+```json
+[{"id":"light.example","label":"אור לדוגמה","commands":["on","off"]}]
+```
+Only light/switch/cover services are implemented; no arbitrary services or locks.
+The returned state is checked after executing. If the device is still transitioning,
+the response is unverified, not success. No retries on uncertain writes.
+Prefer HTTPS; trusted LAN HTTP requires explicit configuration and is not encrypted.
+
+## Privacy and context
+Memory is stored only on explicit request via dashboard. Browser session context is
+limited to six short turns, in process, per session, and expires after 30 minutes.
+Sending stored memories to a cloud model requires the explicit chat checkbox.
+Cloud messages which use memory can remain in the temporary conversation history;
+refresh the browser to start a new session. No persistent transcript by default.
+Usage records provider, model, status, latency and available token counts, not content.
+CSV export is available from the dashboard. No secrets in this public repository.
+No per-person household accounts yet, no end-to-end TLS or encryption at rest
+implemented by this prototype. Keep it private; do not share access token.
+
+## Backlog
+| ID | Task | Current status |
+|---|---|---|
+| T01 | Architecture | Documented |
+| T02 | Core API and simulator | Implemented, tested |
+| T03 | Live LLM | Groq/OpenRouter adapters, mocked tests; account verification pending |
+| T04 | Usage | Local daily/monthly metrics, model/token info when supplied, export; official quotas pending |
+| T05 | Hebrew quality | Evaluation suite ready, live testing pending |
+| T06 | Voice | STT/TTS adapters and push-to-talk UI; full duplex, VAD, wake word and live audio validation pending |
+| T07 | Smart home | Mock and guarded REST adapter tested; actual home/entity verification pending |
+| T08 | Memory | Explicit CRUD, temporary chat context; automatic learning, multi-user isolation pending |
+| T09 | Tasks/reminders | Persistent CRUD, simple Hebrew relative reminder and due inbox; background delivery, recurrence pending |
+| T10 | Current information | Local date/time, opt-in configured-location weather; search/calendar pending |
+| T11 | Mobile UI | Implemented, API and JS syntax checks passed; real browser/phone visual validation pending |
+| T12 | Hardware | Decision after voice validation; satellite/Assist integration pending |
+| T13 | Deployment | Docker/Compose and backup prepared; actual build/HA OS packaging and security review pending |
+| T14 | Household acceptance | Pending |
+
+## Reference documentation
+- Groq https://console.groq.com/docs/api-reference and https://console.groq.com/docs/speech-to-text
+- OpenRouter https://openrouter.ai/collections/free-models and https://openrouter.ai/docs/guides/routing/model-fallbacks
+- Azure https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech
+- Home Assistant https://developers.home-assistant.io/docs/api/rest/
+- Open-Meteo https://open-meteo.com/en/docs (non-commercial use and explicitly configured coordinates)
+
+## Needed later from owner
+Pi model/RAM and OS, private provider accounts and keys, approved entities, microphone
+and voice preference, real audio samples, local network/TLS deployment choice.
+No hardware purchase, household deployment or actual external cloud calls made.
