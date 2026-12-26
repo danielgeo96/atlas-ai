@@ -60,12 +60,55 @@ function retryAfter(response,now){
   const n=Number(value);
   return Math.min(86400000,Math.max(0,Number.isFinite(n)?n*1000:Date.parse(value)-now||0));
 }
+// Public city centre only, not a home address or inferred device location.
+const WEATHER_CITY="פתח תקווה";
+const CITY_PATTERN=/(?:פתח\s+תי?קוו?ה|פתח\s+תקוה|petah\s+ti[kq]va|petach\s+tikva)/i;
+function weatherIntent(text){
+  const q=String(text).trim().replace(/[?!.,]+$/,"");
+  if(!/^(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)(?: |$)/i.test(q))return null;
+  if(!CITY_PATTERN.test(q))return {unsupported:true};
+  // Exact city + day only; reject other cities, dates and compound requests.
+  const base="(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)";
+  const city="ב?(?:פתח\\s+תי?קוו?ה|פתח\\s+תקוה|petah\\s+ti[kq]va|petach\\s+tikva)";
+  if(!new RegExp("^"+base+"(?: (?:היום|מחר|עכשיו))? "+city+"(?: (?:היום|מחר|עכשיו))?$","i").test(q))return {unsupported:true};
+  if(/מחר/.test(q)&&/היום|עכשיו/.test(q))return {unsupported:true};
+  return {day:/מחר/.test(q)?"tomorrow":"today"};
+}
+async function weatherAnswer(env,upstream,clock,day){
+  if(!env.ATLAS_QUOTA_DB)return reply({error:"weather_not_configured"},503);
+  const db=env.ATLAS_QUOTA_DB,now=clock(),lease=crypto.randomUUID();
+  const ticket=await db.prepare(RESERVE).bind("weather",date(now),now+30000,lease,now,30).first();
+  if(!ticket)return reply({error:"weather_unavailable"},503);
+  let data=null;
+  try{
+    const url=new URL("https://api.open-meteo.com/v1/forecast");
+    url.search=new URLSearchParams({latitude:"32.1",longitude:"34.883333",current:"temperature_2m",daily:"temperature_2m_max,temperature_2m_min,precipitation_probability_max",timezone:"Asia/Jerusalem",forecast_days:"2",temperature_unit:"celsius"}).toString();
+    const r=await upstream(url.toString(),{method:"GET",redirect:"error",signal:AbortSignal.timeout(8000)});
+    if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error("weather unavailable");}
+    const raw=await boundedJSON(r,64000),i=day==="tomorrow"?1:0;
+    const high=raw.daily?.temperature_2m_max?.[i],low=raw.daily?.temperature_2m_min?.[i],rain=raw.daily?.precipitation_probability_max?.[i],temp=raw.current?.temperature_2m,forecastDate=raw.daily?.time?.[i],observedAt=raw.current?.time;
+    if(![high,low,rain].every(Number.isFinite)||low>high||rain<0||rain>100||!/^\d{4}-\d{2}-\d{2}$/.test(forecastDate||"")||(day==="today"&&(!Number.isFinite(temp)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(observedAt||""))))throw Error("invalid forecast");
+    const fmt=n=>Math.round(n*10)/10;
+    const prefix=day==="tomorrow"?"מחר בפתח תקווה":"בפתח תקווה עכשיו כ-"+fmt(temp)+" מעלות (נכון ל-"+observedAt.slice(11)+"). היום";
+    data={text:prefix+" צפויות "+fmt(low)+" עד "+fmt(high)+" מעלות, וסיכוי מרבי למשקעים "+fmt(rain)+" אחוז. מקור: Open-Meteo.",provider:"weather",model:"Open-Meteo",city:WEATHER_CITY,forecast_date:forecastDate};
+  }catch{/* No invented forecast. */}
+  await db.prepare(FINISH).bind(data?0:clock()+60000,data?0:1,"weather",lease).run();
+  return data?reply(data):reply({error:"weather_unavailable"},503);
+}
+async function weatherRoute(req,env,upstream,clock){
+  let b;try{b=await boundedJSON(req,1024);}catch{return reply({error:"invalid_weather_query"},400);}
+  if(!b||Object.keys(b).some(k=>k!=="day")||!["today","tomorrow"].includes(b.day))return reply({error:"invalid_weather_query"},400);
+  return weatherAnswer(env,upstream,clock,b.day);
+}
 async function askBackup(req,env,upstream,clock){
   const providers=PROVIDERS.filter(p=>configured(env,p));
   if(!providers.length)return reply({error:"fallback_not_configured"},503);
-  let messages;
-  try{messages=requestMessages(await boundedJSON(req,16000));}
+  let messages,body;
+  try{body=await boundedJSON(req,16000);messages=requestMessages(body);}
   catch{return reply({error:"invalid_message"},400);}
+  const w=weatherIntent(body.text);
+  if(w?.unsupported)return reply({text:"כרגע ניתן לבדוק תחזית עדכנית להיום ולמחר בפתח תקווה בלבד. באיזה יום בפתח תקווה תרצה לבדוק?",provider:"weather",model:"local"});
+  if(w)return weatherAnswer(env,upstream,clock,w.day);
   const db=env.ATLAS_QUOTA_DB;
   for(const p of providers){
     const now=clock(),lease=crypto.randomUUID();
@@ -106,13 +149,14 @@ export function createHandler(upstream=fetch,clock=Date.now){
     if(request.headers.get("Origin")&&request.headers.get("Origin")!==ORIGIN)return reply({error:"origin_not_allowed"},403);
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
     if(path==="/"&&request.method==="GET")return reply({service:"Atlas AI",status:"online"});
-    if(!["/","/v1/fallback","/v1/fallback/status"].includes(path))return reply({error:"not_found"},404);
+    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather"].includes(path))return reply({error:"not_found"},404);
     if((path==="/v1/fallback/status"&&request.method!=="GET")||(path!=="/v1/fallback/status"&&request.method!=="POST"))return reply({error:"method_not_allowed"},405);
     if(!env.ATLAS_ACCESS_TOKEN)return reply({error:"Missing configuration"},503);
     if(!await authorized(request,env))return reply({error:"Unauthorized"},401);
     try{
       if(path==="/v1/fallback/status")return await status(env,clock());
       if(path==="/v1/fallback")return await askBackup(request,env,upstream,clock);
+      if(path==="/v1/weather")return await weatherRoute(request,env,upstream,clock);
       if(!env.GEMINI_API_KEY)return reply({error:"Missing configuration"},503);
       const now=clock();
       const r=await upstream("https://generativelanguage.googleapis.com/v1alpha/auth_tokens",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({uses:1,expireTime:new Date(now+1800000).toISOString(),newSessionExpireTime:new Date(now+60000).toISOString()}),redirect:"error",signal:AbortSignal.timeout(10000)});
