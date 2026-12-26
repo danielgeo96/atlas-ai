@@ -20,7 +20,7 @@ New features in the extended branch:
 - Foreground browser voice prototype: explicit button starts local VAD, detected turns are transcribed, and speech may interrupt playback. Native Gemini Live WAV output is available if the account supports it; fallback speech requires configured TTS. No background wake recognition or validated echo rejection. See [voice architecture](VOICE_ARCHITECTURE.md).
 - Candidate Home Assistant custom conversation integration under home_assistant/.
   Syntax checked only; requires actual installed HA version + pipeline STT/TTS.
-  Native local intents are separate; no bypass of Atlas device confirmations.
+  Native local intents are separate; only the explicitly preapproved voice-light path permits on/off without a per-command confirmation.
 
 ## Owner steps
 1. Confirm Raspberry Pi model, RAM and current HA OS installation. Decide whether
@@ -34,7 +34,7 @@ New features in the extended branch:
 4. Test text, then push-to-talk, then continuous mode. Review the Hebrew evaluation
    suite. Check microphone permissions, VAD and playback interruptions on iOS.
 5. Connect HA in read-only mode with allowlisted devices. Add writes only after
-   successful read verification; every live write requires explicit confirmation.
+   successful read verification; live writes require explicit confirmation by default, except separately preapproved exact allowlisted voice-light on/off commands.
 6. Install the optional Atlas Agent after confirming HA compatibility, configure a
    restricted shared speaker profile and native Hebrew STT/TTS pipeline. Try the
    HA Voice satellite, select wake word, and verify room range and false activations.
