@@ -69,7 +69,7 @@ class Home:
     def list(self):
         return [{"id":d.id,"label":d.label,"state":self.read(d.id),"commands":d.commands,"sensitive":d.sensitive} for d in self.devices.values()]
 
-    def command(self,ident,action):
+    def command(self,ident,action,actor="owner"):
         d=self.devices.get(ident)
         if not d or action not in d.commands or action not in SERVICES.get(ident.split(".")[0],{}):
             raise HomeError("Action not allowed")
@@ -78,13 +78,15 @@ class Home:
                 self.pending={k:v for k,v in self.pending.items() if v[2]>monotonic()}
                 if len(self.pending)>=100: raise HomeError("Too many pending confirmations")
                 key=secrets.token_urlsafe(24)
-                self.pending[key]=(ident,action,monotonic()+60)
+                self.pending[key]=(ident,action,monotonic()+60,actor)
             return {"status":"confirmation_required","confirmation":key,"device":d.label,"action":action,"simulated":self.simulated}
         return self._execute(ident,action)
 
-    def confirm(self,key):
-        with self.lock: item=self.pending.pop(key,None)
-        if not item or item[2]<monotonic(): raise HomeError("Invalid or expired confirmation")
+    def confirm(self,key,actor="owner"):
+        with self.lock:
+            item=self.pending.get(key)
+            if not item or item[2]<monotonic() or item[3]!=actor: raise HomeError("Invalid or expired confirmation")
+            self.pending.pop(key)
         return self._execute(item[0],item[1])
 
     def _execute(self,ident,action):
