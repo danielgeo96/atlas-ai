@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const vm=require('node:vm'),fs=require('node:fs');
+const elements=new Map(),storage=new Map();
+function el(id){if(!elements.has(id))elements.set(id,{value:'',textContent:'',dataset:{},addEventListener(){},pause(){},removeAttribute(){},load(){}});return elements.get(id);}
+const sandbox={document:{getElementById:el,addEventListener(){}},window:{addEventListener(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},Uint8Array,Int16Array,DataView,TextDecoder,Math,JSON,Date,Number,atob,btoa};
+vm.createContext(sandbox);vm.runInContext(fs.readFileSync(__dirname+'/lab.js','utf8'),sandbox);
+const source=Float32Array.from(Array(480).fill(.5));const pcm=sandbox.toPCM(source,48000);assert.equal(pcm.byteLength,320);assert(Math.abs(new DataView(pcm.buffer).getInt16(0,true)-16384)<2);
+assert.deepEqual([...sandbox.decode(sandbox.encode(pcm))],[...pcm]);
+const wav=sandbox.wave([pcm]);assert.equal(Buffer.from(wav.subarray(0,4)).toString(),'RIFF');assert.equal(new DataView(wav.buffer).getUint32(24,true),24000);assert.equal(new DataView(wav.buffer).getUint32(40,true),320);
+assert.equal(vm.runInContext('MODEL',sandbox),'gemini-4-live');
+assert.equal(vm.runInContext('MAX_SESSION',sandbox),300000);
+assert.equal(vm.runInContext('DAY_CAP',sandbox),20);
+assert(!fs.readFileSync(__dirname+'/lab.js','utf8').includes('GEMINI_API_KEY'));
+console.log('Mobile lab: PCM, WAV, explicit model, local caps and no embedded API key checks passed');
