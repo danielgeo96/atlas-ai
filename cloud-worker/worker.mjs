@@ -60,45 +60,73 @@ function retryAfter(response,now){
   const n=Number(value);
   return Math.min(86400000,Math.max(0,Number.isFinite(n)?n*1000:Date.parse(value)-now||0));
 }
-// Public city centre only, not a home address or inferred device location.
+// Only an explicitly requested city is sent to the geocoder; never device location.
 const WEATHER_CITY="פתח תקווה";
-const CITY_PATTERN=/(?:פתח\s+תי?קוו?ה|פתח\s+תקוה|petah\s+ti[kq]va|petach\s+tikva)/i;
+const CITY_PATTERN=/^(?:פתח\s+תי?קוו?ה|פתח\s+תקוה|petah\s+ti[kq]va|petach\s+tikva)$/i;
+const CITY_ALIASES=new Map(Object.entries({
+  "תל אביב":["Tel Aviv","IL"],"תל-אביב":["Tel Aviv","IL"],"ירושלים":["Jerusalem","IL"],"חיפה":["Haifa","IL"],"באר שבע":["Beersheba","IL"],
+  "פריז":["Paris","FR"],"לונדון":["London","GB"],"ברלין":["Berlin","DE"],"מינכן":["Munich","DE"],"נורטהיים":["Northeim","DE"],"פרנקפורט":["Frankfurt am Main","DE"],"רומא":["Rome","IT"],"ניו יורק":["New York City","US"]
+}));
+const cleanCity=value=>typeof value==="string"&&/^[\p{L}\p{M}][\p{L}\p{M} .'-]{1,49}$/u.test(value.trim())?value.trim().replace(/ +/g," "):null;
 function weatherIntent(text){
-  const q=String(text).trim().replace(/[?!.,]+$/,"");
-  if(!/^(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)(?: |$)/i.test(q))return null;
-  if(!CITY_PATTERN.test(q))return {unsupported:true};
-  // Exact city + day only; reject other cities, dates and compound requests.
-  const base="(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)";
-  const city="ב?(?:פתח\\s+תי?קוו?ה|פתח\\s+תקוה|petah\\s+ti[kq]va|petach\\s+tikva)";
-  if(!new RegExp("^"+base+"(?: (?:היום|מחר|עכשיו))? "+city+"(?: (?:היום|מחר|עכשיו))?$","i").test(q))return {unsupported:true};
-  if(/מחר/.test(q)&&/היום|עכשיו/.test(q))return {unsupported:true};
-  return {day:/מחר/.test(q)?"tomorrow":"today"};
+  const q=String(text).trim().replace(/[?!.,]+$/,"").replace(/\s+/g," ");
+  const base=/^(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)(?: |$)/i;
+  const m=q.match(base);if(!m)return null;
+  let tail=q.slice(m[0].length).trim(), day="today";
+  const days=tail.match(/(?:^| )(היום|מחר|עכשיו)(?= |$)/g)||[];
+  if(days.length>1)return {unsupported:true};
+  if(days.length){day=days[0].trim()==="מחר"?"tomorrow":"today";tail=tail.replace(/(?:^| )(היום|מחר|עכשיו)(?= |$)/," ").trim();}
+  // Explicit city only, following the Hebrew location prefix or English "in".
+  const raw=tail.startsWith("ב")?tail.slice(1).trim():tail.startsWith("in ")?tail.slice(3).trim():null;
+  const city=cleanCity(raw);
+  if(!city||/^(?:בית|אזור|כאן|לי|מקום|רחוב)$/.test(city)||/(?:\b| )(?:וגם|ובנוסף|ואז|רחוב|כתובת|מספר|בעוד)(?: |$)/.test(city))return {unsupported:true};
+  return {day,city};
 }
-async function weatherAnswer(env,upstream,clock,day){
+const norm=s=>String(s).normalize("NFKC").toLowerCase().replace(/[-' .]/g,"");
+async function resolveCity(city,upstream){
+  if(CITY_PATTERN.test(city))return {label:WEATHER_CITY,latitude:32.1,longitude:34.883333};
+  const alias=CITY_ALIASES.get(city), query=alias?alias[0]:city;
+  const url=new URL("https://geocoding-api.open-meteo.com/v1/search");
+  url.search=new URLSearchParams({name:query,count:"10",language:alias||/^[a-z]/i.test(query)?"en":"he",format:"json",...(alias?{countryCode:alias[1]}:{})}).toString();
+  const r=await upstream(url.toString(),{method:"GET",redirect:"error",signal:AbortSignal.timeout(6000)});
+  if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error("city unavailable");}
+  const raw=await boundedJSON(r,64000);
+  const rows=Array.isArray(raw.results)?raw.results:[];
+  const matches=rows.filter(x=>x&&typeof x.name==="string"&&norm(x.name)===norm(query)&&/^PPL/.test(x.feature_code||"")&&Number.isFinite(x.latitude)&&Math.abs(x.latitude)<=90&&Number.isFinite(x.longitude)&&Math.abs(x.longitude)<=180&&/^[A-Z]{2}$/.test(x.country_code||"")&&(!alias||x.country_code===alias[1]));
+  // Never silently pick between multiple places with the same name.
+  if(matches.length!==1)return null;
+  const match=matches[0],country=typeof match.country==="string"&&match.country.length<=80?match.country:match.country_code;
+  return {label:city+" ("+country+")",latitude:match.latitude,longitude:match.longitude};
+}
+async function weatherAnswer(env,upstream,clock,day,city=WEATHER_CITY){
   if(!env.ATLAS_QUOTA_DB)return reply({error:"weather_not_configured"},503);
   const db=env.ATLAS_QUOTA_DB,now=clock(),lease=crypto.randomUUID();
   const ticket=await db.prepare(RESERVE).bind("weather",date(now),now+30000,lease,now,30).first();
   if(!ticket)return reply({error:"weather_unavailable"},503);
   let data=null;
   try{
+    const place=await resolveCity(city,upstream);
+    if(!place){data={text:"לא הצלחתי לזהות עיר אחת בשם "+city+". נסה שם עיר מדויק יותר או באנגלית.",provider:"weather",model:"local"};}
+    else{
     const url=new URL("https://api.open-meteo.com/v1/forecast");
-    url.search=new URLSearchParams({latitude:"32.1",longitude:"34.883333",current:"temperature_2m",daily:"temperature_2m_max,temperature_2m_min,precipitation_probability_max",timezone:"Asia/Jerusalem",forecast_days:"2",temperature_unit:"celsius"}).toString();
+    url.search=new URLSearchParams({latitude:String(place.latitude),longitude:String(place.longitude),current:"temperature_2m",daily:"temperature_2m_max,temperature_2m_min,precipitation_probability_max",timezone:"auto",forecast_days:"2",temperature_unit:"celsius"}).toString();
     const r=await upstream(url.toString(),{method:"GET",redirect:"error",signal:AbortSignal.timeout(8000)});
     if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error("weather unavailable");}
     const raw=await boundedJSON(r,64000),i=day==="tomorrow"?1:0;
     const high=raw.daily?.temperature_2m_max?.[i],low=raw.daily?.temperature_2m_min?.[i],rain=raw.daily?.precipitation_probability_max?.[i],temp=raw.current?.temperature_2m,forecastDate=raw.daily?.time?.[i],observedAt=raw.current?.time;
     if(![high,low,rain].every(Number.isFinite)||low>high||rain<0||rain>100||!/^\d{4}-\d{2}-\d{2}$/.test(forecastDate||"")||(day==="today"&&(!Number.isFinite(temp)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(observedAt||""))))throw Error("invalid forecast");
     const fmt=n=>Math.round(n*10)/10;
-    const prefix=day==="tomorrow"?"מחר בפתח תקווה":"בפתח תקווה עכשיו כ-"+fmt(temp)+" מעלות (נכון ל-"+observedAt.slice(11)+"). היום";
-    data={text:prefix+" צפויות "+fmt(low)+" עד "+fmt(high)+" מעלות, וסיכוי מרבי למשקעים "+fmt(rain)+" אחוז. מקור: Open-Meteo.",provider:"weather",model:"Open-Meteo",city:WEATHER_CITY,forecast_date:forecastDate};
+    const prefix=day==="tomorrow"?"מחר ב"+place.label:"ב"+place.label+" עכשיו כ-"+fmt(temp)+" מעלות (נכון ל-"+observedAt.slice(11)+"). היום";
+    data={text:prefix+" צפויות "+fmt(low)+" עד "+fmt(high)+" מעלות, וסיכוי מרבי למשקעים "+fmt(rain)+" אחוז. מקור: Open-Meteo.",provider:"weather",model:"Open-Meteo",city:place.label,forecast_date:forecastDate};
+    }
   }catch{/* No invented forecast. */}
   await db.prepare(FINISH).bind(data?0:clock()+60000,data?0:1,"weather",lease).run();
   return data?reply(data):reply({error:"weather_unavailable"},503);
 }
 async function weatherRoute(req,env,upstream,clock){
   let b;try{b=await boundedJSON(req,1024);}catch{return reply({error:"invalid_weather_query"},400);}
-  if(!b||Object.keys(b).some(k=>k!=="day")||!["today","tomorrow"].includes(b.day))return reply({error:"invalid_weather_query"},400);
-  return weatherAnswer(env,upstream,clock,b.day);
+  if(!b||Object.keys(b).some(k=>!["day","city"].includes(k))||!["today","tomorrow"].includes(b.day)||(b.city!==undefined&&!cleanCity(b.city)))return reply({error:"invalid_weather_query"},400);
+  return weatherAnswer(env,upstream,clock,b.day,b.city===undefined?WEATHER_CITY:cleanCity(b.city));
 }
 async function askBackup(req,env,upstream,clock){
   const providers=PROVIDERS.filter(p=>configured(env,p));
@@ -107,8 +135,8 @@ async function askBackup(req,env,upstream,clock){
   try{body=await boundedJSON(req,16000);messages=requestMessages(body);}
   catch{return reply({error:"invalid_message"},400);}
   const w=weatherIntent(body.text);
-  if(w?.unsupported)return reply({text:"כרגע ניתן לבדוק תחזית עדכנית להיום ולמחר בפתח תקווה בלבד. באיזה יום בפתח תקווה תרצה לבדוק?",provider:"weather",model:"local"});
-  if(w)return weatherAnswer(env,upstream,clock,w.day);
+  if(w?.unsupported)return reply({text:"אפשר לבדוק תחזית להיום ולמחר. באיזו עיר ובאיזה יום?",provider:"weather",model:"local"});
+  if(w)return weatherAnswer(env,upstream,clock,w.day,w.city);
   const db=env.ATLAS_QUOTA_DB;
   for(const p of providers){
     const now=clock(),lease=crypto.randomUUID();

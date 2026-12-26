@@ -91,8 +91,8 @@ test("live weather intent uses only public weather data and separate quota",asyn
   const tomorrow=await (await h(f.req("/v1/weather",{day:"tomorrow"}),f.env)).json();
   assert.match(tomorrow.text,/70 אחוז/);assert.equal(tomorrow.forecast_date,"2026-12-27");
   assert.equal((await h(f.req("/v1/weather",{day:"today"},"wrong"),f.env)).status,401);
-  assert.equal((await h(f.req("/v1/weather",{day:"today",city:"other"}),f.env)).status,400);
-  assert.equal((await (await h(f.req("/v1/fallback",{text:"מה מזג האוויר בפריז"}),f.env)).json()).model,"local");
+  assert.equal((await h(f.req("/v1/weather",{day:"today",city:"http://example.test"}),f.env)).status,400);
+  assert.equal((await (await h(f.req("/v1/fallback",{text:"מה מזג האוויר"}),f.env)).json()).model,"local");
   assert.equal(calls.length,2);
   const status=await (await h(f.req("/v1/fallback/status"),f.env)).json();
   assert(status.providers.every(p=>p.attempts===0));
@@ -103,4 +103,24 @@ test("bad weather data fails without inventing a forecast or calling paid provid
   assert.equal((await h(f.req("/v1/weather",{day:"today"}),f.env)).status,503);
   assert.equal((await h(f.req("/v1/weather",{day:"today"}),f.env)).status,503);
   assert.equal(calls,1);
+});
+
+test("explicit other city is geocoded, uses city-local timezone, and never spends model quota",async()=>{
+  const f=fixture();let calls=[];
+  const h=createHandler(async(url,opts)=>{const u=new URL(url);calls.push(u);
+    if(u.hostname==="geocoding-api.open-meteo.com")return Response.json({results:[{name:"Northeim",feature_code:"PPL",latitude:51.7,longitude:10,country_code:"DE",country:"Germany"}]});
+    return Response.json({current:{time:"2026-12-26T13:00",temperature_2m:2},daily:{time:["2026-12-26","2026-12-27"],temperature_2m_min:[-1,-2],temperature_2m_max:[5,4],precipitation_probability_max:[25,30]}});
+  },f.clock);
+  const r=await (await h(f.req("/v1/fallback",{text:"מה מזג האוויר מחר בנורטהיים"}),f.env)).json();
+  assert.equal(r.provider,"weather");assert.match(r.text,/נורטהיים/);assert.match(r.text,/30 אחוז/);
+  assert.equal(calls[0].searchParams.get("name"),"Northeim");assert.equal(calls[0].searchParams.get("countryCode"),"DE");
+  assert.equal(calls[1].searchParams.get("latitude"),"51.7");assert.equal(calls[1].searchParams.get("timezone"),"auto");
+  assert.equal((await h(f.req("/v1/weather",{day:"today",city:"רחוב 5"}),f.env)).status,400);
+  assert.equal(calls.length,2);
+});
+test("ambiguous or unknown city prompts clarification without forecasting",async()=>{
+  const f=fixture();let calls=0;
+  const h=createHandler(async(url)=>{calls++;assert.equal(new URL(url).hostname,"geocoding-api.open-meteo.com");return Response.json({results:[{name:"Springfield",feature_code:"PPL",latitude:39,longitude:-89,country_code:"US"},{name:"Springfield",feature_code:"PPL",latitude:42,longitude:-72,country_code:"US"}]})},f.clock);
+  const r=await (await h(f.req("/v1/weather",{day:"today",city:"Springfield"}),f.env)).json();
+  assert.equal(r.model,"local");assert.match(r.text,/לא הצלחתי לזהות/);assert.equal(calls,1);
 });
