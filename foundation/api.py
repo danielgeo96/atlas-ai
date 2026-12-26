@@ -1,50 +1,222 @@
-"""Local prototype API. Run only on loopback; not a production authentication design."""
+"""Local Atlas API and mobile dashboard. Do not expose directly on the Internet."""
 from dataclasses import asdict
+from datetime import datetime
 import os
 import secrets
 from pathlib import Path
-from fastapi import FastAPI, Header, HTTPException, Depends
+from zoneinfo import ZoneInfo
+from fastapi import FastAPI, Header, HTTPException, Depends, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
-from .core import Router, Unavailable, demo_router
+import httpx
+from .core import Router, Unavailable, demo_router, Usage
+from .state import State
+from .home import Home, HomeError, configured_home
+from .providers import configured_providers
+from .tools import local_intent
+from .voice import Voice
+from .context import Context
+from .weather import Weather
 
 
 class Message(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    use_memory: bool = False
 
 
-def build_app(router: Router, token: str) -> FastAPI:
-    if len(token) < 32:
-        raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
+class Memory(BaseModel):
+    label: str = Field(min_length=1,max_length=100)
+    content: str = Field(min_length=1,max_length=1000)
+
+
+class Reminder(BaseModel):
+    text: str = Field(min_length=1,max_length=500)
+    due: datetime
+
+
+class Command(BaseModel):
+    entity: str = Field(max_length=100)
+    action: str = Field(max_length=20)
+
+
+class Confirmation(BaseModel):
+    confirmation: str = Field(max_length=100)
+
+
+class Done(BaseModel):
+    done: bool
+
+
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None) -> FastAPI:
+    if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
+    ZoneInfo(zone)
     app = FastAPI(title='Atlas Core Foundation', docs_url=None, redoc_url=None, openapi_url=None)
+    state=state or State(router.usage.path)
+    home=home or Home(state)
+    voice=voice or Voice(state,router.usage,{})
+    live=any(not p.simulated for p in router.providers)
+    context=Context()
+    weather=weather or Weather()
+
+    @app.middleware("http")
+    async def headers(request,call_next):
+        r=await call_next(request)
+        r.headers["Cache-Control"]="no-store"
+        r.headers["X-Content-Type-Options"]="nosniff"
+        r.headers["X-Frame-Options"]="DENY"
+        r.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
+        return r
 
     def authorize(authorization: str = Header(default='')):
         expected = 'Bearer ' + token
         if not secrets.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(401, 'Unauthorized')
 
+    protected=[Depends(authorize)]
+
+    @app.get('/')
+    def dashboard():
+        return FileResponse(Path(__file__).with_name("web")/"index.html")
+
+    @app.get('/app.js')
+    def javascript():
+        return FileResponse(Path(__file__).with_name("web")/"app.js",media_type="application/javascript")
+
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'mode': 'simulation'}
+        return {'status':'ok','mode':'live' if live else 'simulation'}
 
-    @app.post('/v1/chat', dependencies=[Depends(authorize)])
-    def chat(message: Message):
+    @app.get('/v1/status',dependencies=protected)
+    def status():
+        return {"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"timezone":zone,"providers":[{"name":p.name,"local_daily_limit":p.daily_limit,"simulated":p.simulated} for p in router.providers]}
+
+    @app.post('/v1/chat', dependencies=protected)
+    def chat(message: Message, x_atlas_session: str = Header(default="")):
+        if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
         try:
-            return asdict(router.ask(message.text))
-        except ValueError:
-            raise HTTPException(422, 'Invalid message') from None
-        except Unavailable:
-            raise HTTPException(503, 'No provider available within local limits') from None
+            local=local_intent(message.text,state,home,zone)
+            q=message.text.strip()
+            if "מזג אוויר" in q or "מזג האוויר" in q or "מטרייה" in q:
+                local=weather.answer() if q.rstrip("?!.,") in ("מה מזג האוויר","מה מזג אוויר","מה מזג האוויר היום","מה מזג האוויר עכשיו","כדאי לקחת מטרייה היום","מה מזג האוויר היום ב"+weather.label,"מה מזג האוויר ב"+weather.label) else "כרגע אני יודע לבדוק רק את מזג האוויר הנוכחי והיום במיקום שהוגדר."
+            if local is not None:
+                context.append(x_atlas_session,q,local)
+                return {"text":local,"provider":"local","simulated":bool("בסימולציה" in local)}
+            prompt=context.prompt(x_atlas_session,q,state.memories() if message.use_memory else ()) if live else q
+            answer=router.ask(prompt)
+            context.append(x_atlas_session,q,answer.text)
+            return asdict(answer)
+        except ValueError: raise HTTPException(422, 'Invalid message') from None
+        except Unavailable: raise HTTPException(503, 'No provider available within local limits') from None
 
-    @app.get('/v1/usage', dependencies=[Depends(authorize)])
+    @app.get('/v1/usage', dependencies=protected)
     def usage():
-        return {'source': 'local_simulation', 'day_utc': router.usage.day(), 'attempts': router.usage.today()}
+        return {'source':'local_estimate' if live else 'local_simulation','day_utc':router.usage.day(),'attempts':router.usage.today(),'monthly':router.usage.monthly()}
+
+    @app.get('/v1/memories',dependencies=protected)
+    def memories(): return state.memories()
+
+    @app.post('/v1/memories',dependencies=protected)
+    def memory(body: Memory):
+        try: return state.remember(body.label,body.content)
+        except ValueError: raise HTTPException(422,"Invalid memory") from None
+
+    @app.delete('/v1/memories/{ident}',dependencies=protected)
+    def forget(ident:str):
+        if not state.delete_memory(ident): raise HTTPException(404,"Not found")
+        return {"deleted":True}
+
+    @app.get('/v1/tasks',dependencies=protected)
+    def tasks(): return state.tasks()
+
+    @app.post('/v1/tasks',dependencies=protected)
+    def task(body:Message):
+        try: return state.add_task(body.text)
+        except ValueError: raise HTTPException(422,"Invalid task") from None
+
+    @app.patch('/v1/tasks/{ident}',dependencies=protected)
+    def finish_task(ident:str,body:Done):
+        if not state.finish_task(ident,body.done): raise HTTPException(404,"Not found")
+        return {"updated":True}
+
+    @app.delete('/v1/tasks/{ident}',dependencies=protected)
+    def delete_task(ident:str):
+        if not state.delete_task(ident): raise HTTPException(404,"Not found")
+        return {"deleted":True}
+
+    @app.get('/v1/reminders',dependencies=protected)
+    def reminders(): return state.reminders()
+
+    @app.get('/v1/reminders/due',dependencies=protected)
+    def due(): return state.due()
+
+    @app.post('/v1/reminders',dependencies=protected)
+    def reminder(body:Reminder):
+        try: return state.add_reminder(body.text,body.due)
+        except ValueError: raise HTTPException(422,"Invalid reminder") from None
+
+    @app.post('/v1/reminders/{ident}/ack',dependencies=protected)
+    def ack(ident:str):
+        if not state.acknowledge(ident): raise HTTPException(404,"Not found")
+        return {"acknowledged":True}
+
+    @app.delete('/v1/reminders/{ident}',dependencies=protected)
+    def cancel(ident:str):
+        if not state.cancel_reminder(ident): raise HTTPException(404,"Not found")
+        return {"deleted":True}
+
+    @app.get('/v1/home',dependencies=protected)
+    def devices():
+        try: return home.list()
+        except HomeError: raise HTTPException(503,"Home unavailable") from None
+
+    @app.post('/v1/home/command',dependencies=protected)
+    def command(body:Command):
+        try: return home.command(body.entity,body.action)
+        except HomeError: raise HTTPException(422,"Action rejected or unverified") from None
+
+    @app.post('/v1/home/confirm',dependencies=protected)
+    def confirm(body:Confirmation):
+        try: return home.confirm(body.confirmation)
+        except HomeError: raise HTTPException(422,"Confirmation rejected or unverified") from None
+
+    @app.post('/v1/voice/transcribe',dependencies=protected)
+    async def transcribe(request:Request):
+        # Stream to a bounded in-memory buffer; never save recordings.
+        from starlette.concurrency import run_in_threadpool
+        raw=bytearray()
+        async for part in request.stream():
+            raw.extend(part)
+            if len(raw)>2_000_000: raise HTTPException(413,"Audio too large")
+        try:
+            return {"text":await run_in_threadpool(voice.transcribe,bytes(raw),request.headers.get("content-type",""))}
+        except ValueError: raise HTTPException(422,"Invalid audio") from None
+        except Unavailable: raise HTTPException(503,"Speech recognition unavailable") from None
+
+    @app.post('/v1/voice/speak',dependencies=protected)
+    def speak(body:Message):
+        try: return Response(voice.speak(body.text),media_type="audio/mpeg")
+        except ValueError: raise HTTPException(422,"Invalid text") from None
+        except Unavailable: raise HTTPException(503,"Speech synthesis unavailable") from None
+
+    @app.get('/v1/usage/export',dependencies=protected)
+    def export_usage():
+        import csv, io
+        out=io.StringIO()
+        writer=csv.writer(out)
+        writer.writerow(["day","provider","status","duration_ms","model","input_tokens","output_tokens"])
+        with router.usage._connect() as con:
+            for row in con.execute("SELECT day,provider,status,duration_ms,model,input_tokens,output_tokens FROM attempts ORDER BY id"):
+                writer.writerow(row)
+        return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=atlas-usage.csv"})
 
     return app
 
 
 def create_app():
-    token = os.environ.get('ATLAS_TOKEN', '')
-    if len(token) < 32:
-        raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
-    db = Path(os.environ.get('ATLAS_DB', 'atlas-local.sqlite3'))
-    return build_app(demo_router(db), token)
+    token=os.environ.get('ATLAS_TOKEN','')
+    if len(token)<32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
+    db=Path(os.environ.get('ATLAS_DB','atlas-local.sqlite3'))
+    state=State(db)
+    providers=configured_providers()
+    router=Router(providers,Usage(db)) if providers else demo_router(db)
+    return build_app(router,token,state=state,home=configured_home(state,os.environ),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")))
