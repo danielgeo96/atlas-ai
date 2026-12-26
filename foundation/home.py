@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import httpx
 import re
 import secrets
+import unicodedata
 from time import monotonic
 from threading import Lock
 
@@ -15,18 +16,32 @@ class Device:
     commands: tuple[str,...]
     sensitive: bool=False
     voice_commands: tuple[str,...]=()
+    aliases: tuple[str,...]=()
 
 
 DEMO = (
-    Device("light.living_room","אור בסלון","off",("on","off")),
-    Device("light.kitchen","אור במטבח","off",("on","off")),
-    Device("cover.balcony","תריס במרפסת","closed",("open","close")),
-    Device("switch.heater","אח חשמלי","off",("on","off"),True),
+    Device("light.living_room","אור בסלון","off",("on","off"),aliases=("תאורה בסלון","אורות בסלון")),
+    Device("light.kitchen","אור במטבח","off",("on","off"),aliases=("תאורה במטבח","אורות במטבח")),
+    Device("cover.balcony","תריס במרפסת","closed",("open","close"),aliases=("תריס מרפסת","תריס המרפסת","תריס של המרפסת")),
+    Device("switch.heater","אח חשמלי","off",("on","off"),True,aliases=("האח החשמלי",)),
     Device("sensor.plant","לחות בעציץ","42",()),
     Device("binary_sensor.door","דלת כניסה","closed",()),
 )
 EXPECTED={"on":"on","off":"off","open":"open","close":"closed"}
 SERVICES={"light":{"on":"turn_on","off":"turn_off"},"switch":{"on":"turn_on","off":"turn_off"},"cover":{"open":"open_cover","close":"close_cover"}}
+
+
+def device_name(text):
+    """Normalize whitespace and Hebrew vowel marks only; never fuzzy-match."""
+    return " ".join("".join(ch for ch in unicodedata.normalize("NFKC",text) if not ("\u0591"<=ch<="\u05c7" and unicodedata.category(ch)=="Mn")).split()).casefold()
+
+
+def state_label(ident,value):
+    if value in ("unknown","unavailable"):return "לא זמין כרגע"
+    if ident.startswith("binary_sensor."):
+        # HA on/off depends on device_class; don't guess physical meaning.
+        return {"on":"פעיל","off":"לא פעיל","open":"פתוח","closed":"סגור"}.get(value,value)
+    return {"on":"דולק","off":"כבוי","open":"פתוח","closed":"סגור","opening":"בתהליך פתיחה","closing":"בתהליך סגירה"}.get(value,value)
 
 
 class HomeError(Exception): pass
@@ -68,7 +83,13 @@ class Home:
         return value
 
     def list(self):
-        return [{"id":d.id,"label":d.label,"state":self.read(d.id),"commands":d.commands,"sensitive":d.sensitive} for d in self.devices.values()]
+        out=[]
+        for d in self.devices.values():
+            try:value=self.read(d.id)
+            except HomeError:value="unavailable"
+            available=value not in ("unknown","unavailable")
+            out.append({"id":d.id,"label":d.label,"state":value,"state_label":state_label(d.id,value),"available":available,"commands":d.commands,"sensitive":d.sensitive})
+        return out
 
     def command(self,ident,action,actor="owner"):
         d=self.devices.get(ident)
@@ -104,7 +125,8 @@ class Home:
         else:
             domain=ident.split(".")[0]
             self.request("POST","/api/services/"+domain+"/"+SERVICES[domain][action],json={"entity_id":ident})
-        actual=self.read(ident)
+        try:actual=self.read(ident)
+        except HomeError:actual="unavailable"
         return {"status":"verified" if actual==expected else "unverified","device":ident,"state":actual,"simulated":self.simulated}
 
 
@@ -128,7 +150,10 @@ def configured_home(state,env):
     for obj in data:
         if not isinstance(obj,dict): raise ValueError("Invalid device")
         ident=obj["id"]; label=obj["label"]
-        if not isinstance(ident,str) or not isinstance(label,str) or not label.strip(): raise ValueError("Invalid device")
+        if not isinstance(ident,str) or not isinstance(label,str) or not 1<=len(device_name(label))<=80 or any(unicodedata.category(ch).startswith("C") for ch in label): raise ValueError("Invalid device")
+        aliases=obj.get("aliases",[])
+        if not isinstance(aliases,list) or len(aliases)>12 or any(not isinstance(a,str) or not 1<=len(device_name(a))<=80 or any(unicodedata.category(ch).startswith("C") for ch in a) for a in aliases):
+            raise ValueError("Invalid device aliases")
         commands=obj.get("commands",[])
         if not isinstance(commands,list) or any(x not in SERVICES.get(ident.split(".")[0],{}) for x in commands):
             raise ValueError("Invalid action")
@@ -138,6 +163,6 @@ def configured_home(state,env):
         if voice_commands and not ident.startswith("light."):raise ValueError("Only lights can opt into voice actions")
         # UI writes always require confirmation; a separately enabled light-only
         # voice subset is the only exception. No model can select provider actions.
-        devices.append(Device(ident,label,"unknown",tuple(commands) if allow_writes else (),True,tuple(voice_commands) if allow_voice else ()))
+        devices.append(Device(ident,label,"unknown",tuple(commands) if allow_writes else (),True,tuple(voice_commands) if allow_voice else (),tuple(aliases)))
     if len({d.id for d in devices})!=len(devices): raise ValueError("Duplicate entity")
     return Home(state,devices,httpx.Client(timeout=8,follow_redirects=False,trust_env=False),url,secret)
