@@ -1,0 +1,132 @@
+import io
+import json
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+import httpx
+from fastapi.testclient import TestClient
+from foundation.addon_start import options_env
+from foundation.api import build_app
+from foundation.core import Provider, Router, Usage, demo_router
+from foundation.state import State
+from foundation.personal import personal_intent, clock_time
+from foundation.speaker import HomePod, SpeakerError
+from foundation.home import Home,Device
+from foundation.profiles import Profiles
+
+def pcm_wav():
+    f=io.BytesIO()
+    with wave.open(f,"wb") as w:
+        w.setnchannels(1);w.setsampwidth(2);w.setframerate(24000);w.writeframes(b"\x00\x01"*30)
+    return f.getvalue()
+
+class AddonPersonalSpeaker(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.path=Path(self.tmp.name)/"db"
+        self.state=State(self.path)
+        self.token="x"*40
+        self.headers={"Authorization":"Bearer "+self.token,"X-Atlas-Session":"abcdefghijklmnop"}
+
+    def test_addon_safe_defaults_and_priority(self):
+        env=options_env({"atlas_token":self.token})
+        self.assertEqual(env["ATLAS_LIVE_PROVIDERS"],"")
+        self.assertEqual(env["ATLAS_HA_ENABLED"],"no")
+        self.assertEqual(env["ATLAS_INGRESS_ONLY"],"yes")
+        self.assertEqual(env["ATLAS_SPEAKER_CONFIRMED"],"no")
+        with self.assertRaises(ValueError):options_env({"atlas_token":self.token,"providers":"gemini","gemini_api_key":"fake"})
+        enabled=options_env({"atlas_token":self.token,"providers":"groq,gemini","gemini_api_key":"fake","gemini_free_only":True,"groq_api_key":"fake","groq_free_only":True})
+        self.assertEqual(enabled["ATLAS_LIVE_PROVIDERS"],"gemini,groq")
+
+    def test_ingress_restricts_peer_and_preserves_auth(self):
+        app=build_app(demo_router(self.path),self.token,ingress_only=True)
+        with TestClient(app,client=("172.30.32.2",50000)) as c:
+            self.assertEqual(c.get("/").status_code,200)
+            self.assertEqual(c.get("/").headers["X-Frame-Options"],"SAMEORIGIN")
+            self.assertEqual(c.get("/v1/status").status_code,401)
+            self.assertEqual(c.get("/v1/status",headers=self.headers).status_code,200)
+        with TestClient(app,client=("192.168.1.30",50000)) as c:
+            self.assertEqual(c.get("/",headers=self.headers).status_code,403)
+        with TestClient(app,client=("127.0.0.1",50000)) as c:
+            self.assertEqual(c.get("/health").status_code,200)
+            self.assertEqual(c.get("/v1/status",headers=self.headers).status_code,403)
+
+    def test_private_local_history_not_forwarded(self):
+        seen=[]
+        router=Router([Provider("live",20,lambda text:seen.append(text) or "answer",simulated=False,free_confirmed=True)],Usage(self.path))
+        self.state.remember("private","sensitive-example")
+        with TestClient(build_app(router,self.token,state=self.state)) as c:
+            def ask(text,mem=False):
+                r=c.post("/v1/chat",headers=self.headers,json={"text":text,"use_memory":mem})
+                self.assertEqual(r.status_code,200)
+                return r.json()
+            self.assertIn("sensitive-example",ask("מה אתה זוכר עליי")["text"])
+            ask("שאלה כללית")
+            self.assertNotIn("sensitive-example",seen[-1])
+            ask("בקשה מיוחדת",True)
+            self.assertIn("sensitive-example",seen[-1])
+            ask("שאלה נוספת",False)
+            self.assertNotIn("sensitive-example",seen[-1])
+            self.assertNotIn("בקשה מיוחדת",seen[-1])
+
+    def test_personal_commands(self):
+        z="Asia/Jerusalem";now=datetime.now(ZoneInfo(z))
+        self.state.add_task("לשטוף רכב")
+        self.assertIn("סימנתי",personal_intent("סיימתי את המשימה לשטוף רכב",self.state,z))
+        self.assertTrue(self.state.tasks()[0]["done"])
+        self.assertIn("פתחתי",personal_intent("פתח מחדש משימה לשטוף רכב",self.state,z))
+        self.state.add_task("לשטוף רכב")
+        self.assertIn("לא נמצאה",personal_intent("מחק משימה לשטוף רכב",self.state,z))
+        self.assertEqual(len(self.state.tasks()),2)
+        self.assertIn("קבעתי",personal_intent("תזכיר לי בעוד חצי שעה לשתות מים",self.state,z,now))
+        self.assertIn("קבעתי",personal_intent("תזכיר לי בעוד שעה לצאת",self.state,z,now))
+        self.assertIn("קבעתי",personal_intent("תזכיר לי מחר ב-08:30 לקנות חלב",self.state,z,now))
+        self.assertEqual(len(self.state.reminders()),3)
+        self.assertIn("לקנות חלב",personal_intent("מה התזכורות שלי",self.state,z))
+        self.state.remember("צבע","כחול")
+        self.assertIn("מחקתי",personal_intent("מחק זיכרון צבע",self.state,z))
+        self.assertFalse(self.state.memories())
+        self.assertIsNone(clock_time(now.date(),25,0,ZoneInfo(z)))
+
+    def test_speaker_lease_and_stop(self):
+        calls=[]
+        def respond(req):
+            calls.append((req.url.path,json.loads(req.content)))
+            return httpx.Response(200,json=[])
+        h=Home(self.state,[Device("light.test","test","off",(),True)],httpx.Client(transport=httpx.MockTransport(respond)),"https://ha.test","private")
+        now=[100.0]
+        speaker=HomePod(h,"media_player.homepod","http://atlas-internal:8000","172.30.32.1",clock=lambda:now[0])
+        self.addCleanup(speaker._erase)
+        with self.assertRaises(ValueError):HomePod(h,"media_player.homepod","https://example.com","172.30.32.1")
+        with self.assertRaises(SpeakerError):speaker.play(b"invalid")
+        self.assertEqual(speaker.play(pcm_wav())["status"],"submitted")
+        lease=calls[-1][1]["media_content_id"].split("/")[-1]
+        self.assertIsNone(speaker.fetch(lease,"192.168.1.34"))
+        self.assertEqual(speaker.fetch(lease,"172.30.32.1",head=True),pcm_wav())
+        self.assertEqual(speaker.fetch(lease,"172.30.32.1"),pcm_wav())
+        now[0]+=91
+        self.assertIsNone(speaker.fetch(lease,"172.30.32.1"))
+        speaker.play(pcm_wav())
+        lease=calls[-1][1]["media_content_id"].split("/")[-1]
+        speaker.stop()
+        self.assertIsNone(speaker.fetch(lease,"172.30.32.1"))
+        self.assertEqual(calls[-1],("/api/services/media_player/media_stop",{"entity_id":"media_player.homepod"}))
+
+    def test_speaker_api_admin_only(self):
+        def respond(req):return httpx.Response(200,json=[])
+        h=Home(self.state,[Device("light.test","test","off",(),True)],httpx.Client(transport=httpx.MockTransport(respond)),"https://ha.test","token")
+        speaker=HomePod(h,"media_player.homepod","http://atlas-internal:8000","172.30.32.1")
+        self.addCleanup(speaker._erase)
+        profiles=Profiles(self.state,self.token,[{"id":"guest","label":"Guest","token":"g"*40}])
+        app=build_app(demo_router(self.path),self.token,home=h,speaker=speaker,profiles=profiles,ingress_only=True)
+        with TestClient(app,client=("172.30.32.2",50000)) as c:
+            self.assertEqual(c.post("/v1/speaker/play",content=pcm_wav(),headers={"Authorization":"Bearer "+"g"*40}).status_code,403)
+            self.assertEqual(c.post("/v1/speaker/play",content=pcm_wav(),headers=self.headers).status_code,200)
+        lease=speaker.clip.token
+        with TestClient(app,client=("172.30.32.1",50000)) as c:
+            self.assertEqual(c.get("/").status_code,403)
+            self.assertEqual(c.get("/v1/speaker/media/"+lease).content,pcm_wav())
+            self.assertEqual(c.get("/v1/speaker/media/notvalid").status_code,404)
