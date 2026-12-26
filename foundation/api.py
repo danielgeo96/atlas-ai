@@ -1,5 +1,5 @@
 """Local Atlas API and mobile dashboard. Do not expose directly on the Internet."""
-from dataclasses import asdict
+import base64
 from datetime import datetime
 import os
 import secrets
@@ -27,6 +27,7 @@ import re
 class Message(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     use_memory: bool = False
+    voice_response: bool = False
 
 
 class Memory(BaseModel):
@@ -117,7 +118,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"timezone":zone,"providers":[{"name":p.name,"local_daily_limit":p.daily_limit,"simulated":p.simulated} for p in router.providers]}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
 
     @app.post('/v1/chat', dependencies=protected)
     def chat(message: Message, x_atlas_session: str = Header(default=""), profile:Profile=Depends(authorize)):
@@ -146,13 +147,16 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             if live and len(prompt)<3900:prompt=preferences.get(tone,preferences["warm"])+"\n"+prompt
             answer=router.ask(prompt)
             context.append(session,q,answer.text)
-            return asdict(answer)
+            result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}
+            if message.voice_response and answer.audio_wav:
+                result["audio_wav_base64"]=base64.b64encode(answer.audio_wav).decode("ascii")
+            return result
         except ValueError: raise HTTPException(422, 'Invalid message') from None
         except Unavailable: raise HTTPException(503, 'No provider available within local limits') from None
 
     @app.get('/v1/usage', dependencies=protected)
     def usage(profile:Profile=Depends(admin)):
-        return {'source':'local_estimate' if live else 'local_simulation','day_utc':router.usage.day(),'attempts':router.usage.today(),'monthly':router.usage.monthly()}
+        return {'source':'local_estimate' if live else 'local_simulation','day_utc':router.usage.day(),'attempts':router.usage.today(),'monthly':router.usage.monthly(),'providers':router.usage.provider_status(router.providers)}
 
     @app.get('/v1/memories',dependencies=protected)
     def memories(profile:Profile=Depends(authorize)): return profile.state.memories()
