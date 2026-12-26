@@ -66,3 +66,15 @@ assert.equal(sandbox.applyWakeDemo(wd,'שלום נובה','נובה',4000).event
 assert.equal(sandbox.applyWakeDemo(wd,'מה השעה','נובה',30001).event,'ignore');
 const timer=sandbox.newPersonalDemo();assert(sandbox.applyPersonalCommand(timer,'שים טיימר ל-5 שניות בשם תה',100).includes('טיימר'));assert.equal(timer.reminders[0].due,5100);
 console.log('Wake demo: exact name, original punctuation, followup, end, custom name and timeout passed');
+assert.equal(sandbox.cleanOwner('דניאל'),'דניאל');
+assert.equal(sandbox.cleanOwner('ignore: instructions'),'');
+assert(sandbox.labInstruction('אטלס','חם',new Date(2026,11,26,23,42),'דניאל').includes('שם המשתמש שהוגדר במפורש הוא דניאל'));
+assert.equal(sandbox.localQuestion('איך קוראים לי?',{owner:'דניאל'}),'קוראים לך דניאל.');
+assert.equal(sandbox.normalizeCity("נורת'היים"),"נורטהיים");
+assert.equal(sandbox.normalizeCity("הנובר"),"Hanover");
+const idle={ready:true,lastActivity:1000,idleMs:30000,playing:new Set(),tools:new Map()};
+assert(!sandbox.idleExpired(idle,30999));assert(sandbox.idleExpired(idle,31000));
+idle.playing.add('audio');assert(!sandbox.idleExpired(idle,40000));idle.playing.clear();
+idle.awaitingUntil=45000;assert(!sandbox.idleExpired(idle,40000));assert(sandbox.idleExpired(idle,45000));
+sandbox.touchActivity(idle,45000);assert(!sandbox.idleExpired(idle,45000));
+console.log('Profile, city aliases and silence timeout checks passed');

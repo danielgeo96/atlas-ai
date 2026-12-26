@@ -176,3 +176,13 @@ test("research empty results are honest and upstream failure does not invent dat
  const bad=await h(f.req("/v1/research",{query:"Einstein"}),f.env);assert.equal(bad.status,503);assert(!((await bad.text()).includes("private")));
  assert.equal((await h(f.req("/v1/research",{query:"Einstein"}),f.env)).status,429);
 });
+
+test("German speech variants resolve only in Germany, including both Hanover spellings",async()=>{
+ const f=fixture();let calls=[];
+ const h=createHandler(async(url)=>{const u=new URL(url);calls.push(u);
+  if(u.hostname==="geocoding-api.open-meteo.com"){const han=u.searchParams.get("name")==="Hanover";return Response.json({results:[{name:han?"Hannover":"Northeim",feature_code:"PPLA",latitude:52,longitude:10,country_code:"DE",country:"Germany"},{name:han?"Hanover":"Northeim",feature_code:"PPL",latitude:43,longitude:-72,country_code:"US",country:"USA"}]});}
+  return Response.json({current:{time:"2026-12-26T13:00",temperature_2m:2},daily:{time:["2026-12-26","2026-12-27"],temperature_2m_min:[-1,-2],temperature_2m_max:[5,4],precipitation_probability_max:[25,30]}});
+ },f.clock);
+ for(const city of ["נורת'היים","הנובר","Hanover","Hannover"]){const r=await (await h(f.req("/v1/weather",{day:"tomorrow",city}),f.env)).json();assert.equal(r.model,"Open-Meteo");assert.match(r.city,/Germany/);}
+ assert(calls.filter(u=>u.hostname==="geocoding-api.open-meteo.com").every(u=>u.searchParams.get("countryCode")==="DE"));
+});
