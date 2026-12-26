@@ -24,6 +24,11 @@ class Notifications:
     def tick(self):
         for p in self.profiles.items:
             state=p.state
+            # Acknowledged/cancelled or superseded recurring occurrences should
+            # disappear from the inbox even when no HA notifications are enabled.
+            state.execute("""UPDATE notification_events SET dismissed=1 WHERE dismissed=0 AND NOT EXISTS (
+                SELECT 1 FROM reminders r WHERE r.id=notification_events.reminder_id
+                AND r.due=notification_events.due AND r.ack=0)""")
             for r in state.due():
                 ident=hashlib.sha256((p.id+":"+r["id"]+":"+r["due"]).encode()).hexdigest()[:32]
                 state.execute("INSERT OR IGNORE INTO notification_events(id,reminder_id,due,text,created) VALUES(?,?,?,?,?)",(ident,r["id"],r["due"],r["text"],stamp()))
