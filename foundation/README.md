@@ -129,3 +129,8 @@ and voice preference, real audio samples, local network/TLS deployment choice.
 No hardware purchase or household deployment. Two bounded Groq smoke calls made; no other providers or devices contacted.
 
 Extended configuration and profile privacy: see NEXT_INSTALL.md and .env.example. Back up each profile database separately.
+
+
+## Home Assistant OS installation candidate
+
+Atlas is now packaged as an experimental Home Assistant app; see [DOCS.md](DOCS.md). Default simulation is safe, with no host port or model calls. HomePod replay/stop is separately opt-in and requires real hardware validation. The regular Docker Compose recipe still builds the non-root core target.
