@@ -11,6 +11,7 @@ import threading
 from urllib.parse import urlsplit
 import httpx
 from .local_voice import FRAME_BYTES, RATE, LocalRecognizer, LocalVoiceGate
+from .local_tts import OfflineSpeech
 
 
 class SatelliteClient:
@@ -59,6 +60,7 @@ def main():
     import sounddevice as sd
     recognizer=LocalRecognizer(os.environ["ATLAS_WHISPER_CLI"],os.environ["ATLAS_WHISPER_MODEL"])
     gate=LocalVoiceGate(recognizer)
+    tts=OfflineSpeech(os.environ["ATLAS_ESPEAK_CLI"]) if os.environ.get("ATLAS_ESPEAK_CLI") else None
     api=SatelliteClient(os.environ["ATLAS_SATELLITE_URL"],os.environ["ATLAS_SATELLITE_TOKEN"])
     frames=queue.Queue(maxsize=100)
     done=queue.Queue()
@@ -81,8 +83,13 @@ def main():
                     with playback_lock:
                         if stop.is_set():return
                         output.write(pcm[i:i+960])
+            if text is None:
+                if tts and not cancel.is_set():play(tts("כן?"),cancel)
+                return
             result=request_api.turn(text,play,cancel)
-            if result and not result[1]:print("Response received; no native audio (fallback TTS not configured for satellite).",flush=True)
+            if result and not result[1] and not cancel.is_set():
+                if tts:play(tts(result[0]["text"][:1500]),cancel)
+                else:print("Response received; configure optional offline fallback voice.",flush=True)
         except Exception:
             if not cancel.is_set():print("Voice turn unavailable.",flush=True)
         finally:done.put(cancel);slots.release()
@@ -111,7 +118,7 @@ def main():
                     if active:active.set()
                     api.new_session()
                     print("Wake accepted.",flush=True)
-                if event in ("wake","turn","interrupt") and text:
+                if (event in ("wake","turn","interrupt") and text) or (event=="wake" and tts):
                     if active:active.set()
                     # Snapshot session per request; never let an old thread reuse a new session.
                     request_api=SatelliteClient(api.url,api.token)
@@ -122,7 +129,7 @@ def main():
                     active=threading.Event()
                     gate.session.playback(True)
                     # Worker receives its own client/session and cancellation flag.
-                    threading.Thread(target=worker,args=(request_api,text,active),daemon=True).start()
+                    threading.Thread(target=worker,args=(request_api,text or None,active),daemon=True).start()
     except KeyboardInterrupt:
         pass
     finally:
