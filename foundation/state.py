@@ -3,6 +3,7 @@ from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import sqlite3
 import uuid
+import unicodedata
 from pathlib import Path
 
 
@@ -23,6 +24,7 @@ class State:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, label TEXT UNIQUE NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS shopping(id TEXT PRIMARY KEY, item_key TEXT UNIQUE NOT NULL, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS reminders(id TEXT PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL, ack INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -74,6 +76,38 @@ class State:
 
     def delete_task(self, ident):
         return self.execute("DELETE FROM tasks WHERE id=?",(ident,))==1
+
+    @staticmethod
+    def shopping_key(text):
+        if not isinstance(text,str): raise ValueError("Invalid shopping item")
+        value=" ".join(unicodedata.normalize("NFKC",text).split())
+        if not value or len(value)>100 or any(unicodedata.category(ch).startswith("C") for ch in value):
+            raise ValueError("Invalid shopping item")
+        return value.casefold()
+
+    def shopping(self):
+        return self.rows("SELECT id,text,done FROM shopping ORDER BY done,rowid")
+
+    def add_shopping(self,text):
+        key=self.shopping_key(text)
+        value=" ".join(unicodedata.normalize("NFKC",text).split())
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            existing=c.execute("SELECT id FROM shopping WHERE item_key=?",(key,)).fetchone()
+            if existing is None and c.execute("SELECT count(*) FROM shopping").fetchone()[0]>=100:
+                raise ValueError("Shopping list full")
+            c.execute("INSERT INTO shopping(id,item_key,text) VALUES(?,?,?) ON CONFLICT(item_key) DO UPDATE SET done=0",(uuid.uuid4().hex,key,value))
+            return dict(c.execute("SELECT id,text,done FROM shopping WHERE item_key=?",(key,)).fetchone())
+
+    def find_shopping(self,text):
+        rows=self.rows("SELECT id,text,done FROM shopping WHERE item_key=?",(self.shopping_key(text),))
+        return rows[0] if rows else None
+
+    def finish_shopping(self,ident,done=True):
+        return self.execute("UPDATE shopping SET done=? WHERE id=?",(int(done),ident))==1
+
+    def delete_shopping(self,ident):
+        return self.execute("DELETE FROM shopping WHERE id=?",(ident,))==1
 
     def reminders(self):
         return self.rows("SELECT * FROM reminders ORDER BY due")
