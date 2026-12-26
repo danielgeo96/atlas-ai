@@ -72,3 +72,21 @@ No background listening, automatic speech recognition retry or automatic
 cloud TTS. Local device playback remains optional. Browser tests simulate audio
 frames and provider responses; real iPhone microphone and voice quality still
 require validation.
+
+Mobile lab conversation continuity: automatic backup (not manual backup tests)
+may attempt the primary Gemini connection on the next user-submitted question
+after cooldown (60 seconds for quota, 10 seconds for other transient failures).
+At most four completed, non-weather text pairs are transferred in memory
+through initial Live clientContent or the bounded backup history field.
+Interrupted or partial replies are excluded; a request already dispatched
+to Gemini is not replayed automatically. A retry failing before dispatch
+returns to backup and sends that pending question once. The original five-
+minute session deadline and daily connection limit remain in force across
+transitions. Native recovery is text input with audio output; microphone
+capture must not reopen automatically. No idle provider probes. Optional
+flowing backup sends a user-initiated recording after 900ms of trailing
+silence (or explicit stop/12-second cap), and attempts local device speech
+without requiring another click. No continuous mic, no remote voice, and
+speech-only barge-in is not yet implemented in backup. This mode is opt-in,
+and actual Gemini history seeding, iOS autoplay and recognition quality
+still require live device verification.
