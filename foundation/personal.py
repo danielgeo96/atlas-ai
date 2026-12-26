@@ -24,6 +24,28 @@ def clock_time(day,hour,minute,zone):
 
 def personal_intent(q,state,zone,now=None):
     z=ZoneInfo(zone);current=now or datetime.now(z)
+    # Shopping list is profile-local, deduplicated, and never a model action.
+    if q in ("מה ברשימת הקניות","מה ברשימת הקניות שלי","תראה לי את רשימת הקניות","מה צריך לקנות","רשימת קניות"):
+        items=[x["text"] for x in state.shopping() if not x["done"]]
+        if not items:return "רשימת הקניות שלך ריקה."
+        return "ברשימת הקניות: "+", ".join(items[:12])+(f". ועוד {len(items)-12} פריטים." if len(items)>12 else ".")
+    m=re.fullmatch(r"(?:תוסיף|הוסף|תוסיפי|הוסיפי) (?:לרשימת הקניות|לקניות) (.+)",q) or re.fullmatch(r"(?:תוסיף|הוסף|תוסיפי|הוסיפי) (.+) (?:לרשימת הקניות|לקניות)",q)
+    if m:
+        try:item=state.add_shopping(m[1])
+        except ValueError:return "לא הוספתי פריט. ציין פריט קצר או פנה מקום ברשימת הקניות."
+        return "הפריט ברשימת הקניות: "+item["text"]+"."
+    m=re.fullmatch(r"(?:מחק מרשימת הקניות|תמחק מרשימת הקניות|הסר מרשימת הקניות|סמן שקניתי|פתח מחדש פריט קניות) (.+)",q)
+    if m:
+        try:item=state.find_shopping(m[1])
+        except ValueError:item=None
+        if not item:return "לא נמצא פריט מתאים ברשימת הקניות."
+        if q.startswith(("מחק ","תמחק ","הסר ")):
+            state.delete_shopping(item["id"]);return "הסרתי מרשימת הקניות: "+item["text"]+"."
+        done=not q.startswith("פתח מחדש")
+        state.finish_shopping(item["id"],done);return ("סימנתי כנקנה: " if done else "החזרתי לרשימת הקניות: ")+item["text"]+"."
+    # Incomplete explicit shopping requests stay local rather than leaking to a model.
+    if re.match(r"^(?:תוסיף|הוסף|תוסיפי|הוסיפי|מחק|תמחק|הסר|סמן|פתח מחדש) .*?(?:רשימת הקניות|שקניתי|פריט קניות)(?: |$)",q):
+        return "ציין פריט אחד, למשל: תוסיף חלב לרשימת הקניות."
     # Explicit, deterministic task completion/cancellation, exact name only.
     m=re.fullmatch(r"(?:סמן כבוצע|סמן משימה כבוצעה|סיימתי את המשימה|סיימתי משימה|בטל משימה|מחק משימה|פתח מחדש משימה) (.+)",q)
     if m:
@@ -41,6 +63,7 @@ def personal_intent(q,state,zone,now=None):
         items=[v for v in state.memories() if v["label"]==target or v["content"]==target]
         if len(items)!=1:return "לא נמצא זיכרון אחד בשם הזה. אפשר לבחור זיכרון במסך הניהול."
         state.delete_memory(items[0]["id"]);return "מחקתי את הזיכרון המקומי."
+    q=re.sub(r"^(תזכיר לי|תזכירי לי) עוד ",r"\1 בעוד ",q)
     single=re.fullmatch(r"(?:תזכיר לי|תזכירי לי) בעוד (דקה|שעה|יום) (.+)",q)
     if single:
         q="תזכיר לי בעוד 1 "+single[1]+" "+single[2]
