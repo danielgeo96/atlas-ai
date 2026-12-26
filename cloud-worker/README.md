@@ -58,3 +58,17 @@ Backup playback in the mobile lab is explicitly started by the user and requires
 a device-reported local Hebrew speech synthesis voice. No remote voices or new
 provider keys; microphone input in backup is not implemented. Device support
 and Hebrew voice quality require physical verification.
+
+Experimental backup microphone: separate affirmative browser consent and
+user-triggered capture, at most 12 seconds of 16-kHz mono PCM WAV per request.
+POST /v1/transcribe requires the existing bearer secret, confirmed Groq free
+account and enabled fallback. Strict bounded WAV validation, 20 attempts per
+UTC day, one in-flight lease and cooldown. Sends audio to Groq
+whisper-large-v3-turbo, returns only the Hebrew transcript. Recorded audio and
+transcripts are not persisted by Atlas; Groq's own data handling applies.
+A cancelled capture before upload is discarded; once uploaded it cannot be
+retracted. The user reviews the transcript before submitting the text turn.
+No background listening, automatic speech recognition retry or automatic
+cloud TTS. Local device playback remains optional. Browser tests simulate audio
+frames and provider responses; real iPhone microphone and voice quality still
+require validation.
