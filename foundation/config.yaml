@@ -39,6 +39,7 @@ options:
   home_token: ""
   home_local_http_confirmed: false
   home_writes_confirmed: false
+  home_voice_writes_confirmed: false
   home_devices_json: "[]"
   profiles_json: "[]"
   wikipedia_enabled: false
@@ -68,6 +69,7 @@ schema:
   home_token: password?
   home_local_http_confirmed: bool
   home_writes_confirmed: bool
+  home_voice_writes_confirmed: bool
   home_devices_json: str
   profiles_json: str
   wikipedia_enabled: bool
