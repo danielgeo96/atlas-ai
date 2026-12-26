@@ -74,7 +74,10 @@ def cloud_provider(name,model,key,limit,confirmed,client=None,account_id=None,as
             raise Unavailable("Cloud request failed",kind=kind,retry_after=hint) from None
         except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError,AttributeError):
             raise Unavailable("Cloud request failed") from None
-    return Provider(name,limit,complete,simulated=False,free_confirmed=True,native_audio=name=="gemini" and model=="gemini-4-live")
+    native=name=="gemini" and model=="gemini-4-live"
+    def stream(text,emit,cancelled):
+        return live_complete(text,model,key,system,emit_audio=emit,cancelled=cancelled)
+    return Provider(name,limit,complete,simulated=False,free_confirmed=True,native_audio=native,stream=stream if native else None)
 
 
 def configured_providers(env=None):
