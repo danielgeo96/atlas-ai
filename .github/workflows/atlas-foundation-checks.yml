@@ -18,3 +18,18 @@ jobs:
       - run: pip install -r foundation/requirements.txt
       - run: python -m unittest discover -s foundation/tests -v
       - run: node --check foundation/web/app.js
+      - name: Browser smoke test
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python foundation/tests/browser_smoke.py
+      - name: Docker smoke test
+        run: |
+          docker build -f foundation/Dockerfile -t atlas-core-test .
+          docker run --rm -d --name atlas-test -p 127.0.0.1:18889:8000 -e ATLAS_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" atlas-core-test
+          trap 'docker logs atlas-test; docker stop atlas-test' EXIT
+          for i in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:18889/health | grep -q simulation; then exit 0; fi
+            sleep 1
+          done
+          exit 1
