@@ -14,6 +14,7 @@ TEXT={
     "cloudflare_api_key":"CLOUDFLARE_API_KEY","cloudflare_account_id":"CLOUDFLARE_ACCOUNT_ID",
     "azure_speech_key":"AZURE_SPEECH_KEY","azure_speech_region":"AZURE_SPEECH_REGION",
     "home_url":"ATLAS_HA_URL","home_token":"ATLAS_HA_TOKEN","home_devices_json":"ATLAS_HA_DEVICES",
+    "weather_lat":"ATLAS_WEATHER_LAT","weather_lon":"ATLAS_WEATHER_LON","weather_label":"ATLAS_WEATHER_LABEL",
     "profiles_json":"ATLAS_PROFILES","speaker_entity":"ATLAS_SPEAKER_ENTITY","speaker_media_base":"ATLAS_SPEAKER_MEDIA_BASE","speaker_fetch_ip":"ATLAS_SPEAKER_FETCH_IP",
 }
 FLAGS={
@@ -45,6 +46,8 @@ def options_env(data):
     name=env["ATLAS_ASSISTANT_NAME"]
     if not re.fullmatch(r"[\w\u0590-\u05ff -]{1,30}",name) or not name.strip():raise ValueError("Invalid assistant name")
     ZoneInfo(env["ATLAS_TIMEZONE"])
+    from .weather import Weather
+    Weather(env.get("ATLAS_WEATHER_LAT"),env.get("ATLAS_WEATHER_LON"),env.get("ATLAS_WEATHER_LABEL",""))
     raw=data.get("providers","")
     if not isinstance(raw,str):raise ValueError("Invalid providers")
     names=[n.strip() for n in raw.split(",") if n.strip()]
