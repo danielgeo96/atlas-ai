@@ -1,0 +1,102 @@
+"""Private, durable household state. One household administrator in this release."""
+from contextlib import contextmanager, closing
+from datetime import datetime, timezone
+import sqlite3
+import uuid
+from pathlib import Path
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def utc(value: datetime):
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Timezone offset required")
+    return value.astimezone(timezone.utc).isoformat()
+
+
+class State:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        with self.db() as c:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, label TEXT UNIQUE NOT NULL, content TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS reminders(id TEXT PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL, ack INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, state TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+
+    @contextmanager
+    def db(self):
+        with closing(sqlite3.connect(self.path, timeout=5)) as c:
+            c.row_factory = sqlite3.Row
+            with c:
+                yield c
+
+    def rows(self, sql, args=()):
+        with self.db() as c:
+            return [dict(row) for row in c.execute(sql,args).fetchall()]
+
+    def execute(self, sql, args=()):
+        with self.db() as c:
+            return c.execute(sql,args).rowcount
+
+    def memories(self):
+        return self.rows("SELECT * FROM memories ORDER BY label")
+
+    def remember(self, label, content):
+        label, content = label.strip(), content.strip()
+        if not label or not content or len(label)>100 or len(content)>1000:
+            raise ValueError("Invalid memory")
+        with self.db() as c:
+            c.execute("INSERT INTO memories VALUES(?,?,?) ON CONFLICT(label) DO UPDATE SET content=excluded.content",(uuid.uuid4().hex,label,content))
+            return dict(c.execute("SELECT * FROM memories WHERE label=?",(label,)).fetchone())
+
+    def delete_memory(self, ident):
+        return self.execute("DELETE FROM memories WHERE id=?",(ident,))==1
+
+    def tasks(self):
+        return self.rows("SELECT id,text,done FROM tasks ORDER BY rowid")
+
+    def add_task(self, text):
+        text = text.strip()
+        if not text or len(text)>500: raise ValueError("Invalid task")
+        ident=uuid.uuid4().hex
+        self.execute("INSERT INTO tasks(id,text) VALUES(?,?)",(ident,text))
+        return {"id":ident,"text":text,"done":0}
+
+    def finish_task(self, ident, done=True):
+        return self.execute("UPDATE tasks SET done=? WHERE id=?",(int(done),ident))==1
+
+    def delete_task(self, ident):
+        return self.execute("DELETE FROM tasks WHERE id=?",(ident,))==1
+
+    def reminders(self):
+        return self.rows("SELECT * FROM reminders ORDER BY due")
+
+    def add_reminder(self,text,due):
+        text=text.strip()
+        if not text or len(text)>500: raise ValueError("Invalid reminder")
+        stamp=utc(due)
+        if due<=now(): raise ValueError("Reminder must be in the future")
+        ident=uuid.uuid4().hex
+        self.execute("INSERT INTO reminders(id,text,due) VALUES(?,?,?)",(ident,text,stamp))
+        return {"id":ident,"text":text,"due":stamp,"ack":0}
+
+    def due(self, at=None):
+        return self.rows("SELECT * FROM reminders WHERE ack=0 AND due<=? ORDER BY due",(utc(at or now()),))
+
+    def acknowledge(self, ident):
+        return self.execute("UPDATE reminders SET ack=1 WHERE id=? AND ack=0",(ident,))==1
+
+    def cancel_reminder(self, ident):
+        return self.execute("DELETE FROM reminders WHERE id=?",(ident,))==1
+
+    def setting(self, key, default=""):
+        rows=self.rows("SELECT value FROM settings WHERE key=?",(key,))
+        return rows[0]["value"] if rows else default
+
+    def set_setting(self,key,value):
+        self.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
