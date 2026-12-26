@@ -65,9 +65,9 @@ const WEATHER_CITY="פתח תקווה";
 const CITY_PATTERN=/^(?:פתח\s+תי?קוו?ה|פתח\s+תקוה|petah\s+ti[kq]va|petach\s+tikva)$/i;
 const CITY_ALIASES=new Map(Object.entries({
   "תל אביב":["Tel Aviv","IL"],"תל-אביב":["Tel Aviv","IL"],"ירושלים":["Jerusalem","IL"],"חיפה":["Haifa","IL"],"באר שבע":["Beersheba","IL"],
-  "פריז":["Paris","FR"],"לונדון":["London","GB"],"ברלין":["Berlin","DE"],"מינכן":["Munich","DE"],"נורטהיים":["Northeim","DE"],"פרנקפורט":["Frankfurt am Main","DE"],"רומא":["Rome","IT"],"ניו יורק":["New York City","US"]
+  "פריז":["Paris","FR"],"לונדון":["London","GB"],"ברלין":["Berlin","DE"],"מינכן":["Munich","DE"],"נורטהיים":["Northeim","DE"],"נורתהיים":["Northeim","DE"],"נורתייים":["Northeim","DE"],"נורתיים":["Northeim","DE"],"נורטהים":["Northeim","DE"],"נורתהים":["Northeim","DE"],"northeim":["Northeim","DE"],"הנובר":["Hanover","DE"],"האנובר":["Hanover","DE"],"hanover":["Hanover","DE"],"hannover":["Hanover","DE"],"פרנקפורט":["Frankfurt am Main","DE"],"רומא":["Rome","IT"],"ניו יורק":["New York City","US"]
 }));
-const cleanCity=value=>typeof value==="string"&&/^[\p{L}\p{M}][\p{L}\p{M} .'-]{1,49}$/u.test(value.trim())?value.trim().replace(/ +/g," "):null;
+const cleanCity=value=>typeof value==="string"&&/^[\p{L}\p{M}][\p{L}\p{M} .'׳’-]{1,49}$/u.test(value.trim())?value.trim().replace(/ +/g," "):null;
 function weatherIntent(text){
   const q=String(text).trim().replace(/[?!.,]+$/,"").replace(/\s+/g," ");
   const base=/^(?:(?:מה|איך) (?:יהיה )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם|(?:כדאי|צריך) לקחת מטרייה)(?: |$)/i;
@@ -85,14 +85,15 @@ function weatherIntent(text){
 const norm=s=>String(s).normalize("NFKC").toLowerCase().replace(/[-' .]/g,"");
 async function resolveCity(city,upstream){
   if(CITY_PATTERN.test(city))return {label:WEATHER_CITY,latitude:32.1,longitude:34.883333};
-  const alias=CITY_ALIASES.get(city), query=alias?alias[0]:city;
+  const alias=CITY_ALIASES.get(city.toLowerCase().replace(/[׳’']/g,"")), query=alias?alias[0]:city;
+  const acceptedNames=query==="Hanover"?["hanover","hannover"]:[norm(query)];
   const url=new URL("https://geocoding-api.open-meteo.com/v1/search");
   url.search=new URLSearchParams({name:query,count:"10",language:alias||/^[a-z]/i.test(query)?"en":"he",format:"json",...(alias?{countryCode:alias[1]}:{})}).toString();
   const r=await upstream(url.toString(),{method:"GET",redirect:"error",signal:AbortSignal.timeout(6000)});
   if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error("city unavailable");}
   const raw=await boundedJSON(r,64000);
   const rows=Array.isArray(raw.results)?raw.results:[];
-  const matches=rows.filter(x=>x&&typeof x.name==="string"&&norm(x.name)===norm(query)&&/^PPL/.test(x.feature_code||"")&&Number.isFinite(x.latitude)&&Math.abs(x.latitude)<=90&&Number.isFinite(x.longitude)&&Math.abs(x.longitude)<=180&&/^[A-Z]{2}$/.test(x.country_code||"")&&(!alias||x.country_code===alias[1]));
+  const matches=rows.filter(x=>x&&typeof x.name==="string"&&acceptedNames.includes(norm(x.name))&&/^PPL/.test(x.feature_code||"")&&Number.isFinite(x.latitude)&&Math.abs(x.latitude)<=90&&Number.isFinite(x.longitude)&&Math.abs(x.longitude)<=180&&/^[A-Z]{2}$/.test(x.country_code||"")&&(!alias||x.country_code===alias[1]));
   // Never silently pick between multiple places with the same name.
   if(matches.length!==1)return null;
   const match=matches[0],country=typeof match.country==="string"&&match.country.length<=80?match.country:match.country_code;
