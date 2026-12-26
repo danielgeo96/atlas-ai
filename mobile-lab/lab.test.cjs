@@ -12,3 +12,10 @@ assert.equal(vm.runInContext('MAX_SESSION',sandbox),300000);
 assert.equal(vm.runInContext('DAY_CAP',sandbox),20);
 assert(!fs.readFileSync(__dirname+'/lab.js','utf8').includes('GEMINI_API_KEY'));
 console.log('Mobile lab: PCM, WAV, explicit model, local caps and no embedded API key checks passed');
+
+assert.equal(sandbox.median([100,300,200]),200);
+assert.equal(sandbox.median([100,300,NaN]),200);
+assert.equal(sandbox.median([]),null);
+const instruction=sandbox.labInstruction('אוריון','חם',new Date(2026,11,26,12));
+assert(instruction.includes('אוריון'));assert(instruction.includes('2026'));assert(instruction.includes('אל תמציא מזג אוויר'));
+console.log('Conversation prompt and latency regression checks passed');
