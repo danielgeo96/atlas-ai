@@ -21,7 +21,7 @@ Open http://127.0.0.1:8000 and use the token generated above. Only a public heal
 check and static UI are unauthenticated. Every data/action endpoint requires the token.
 The dashboard includes chat, explicit memory management, tasks, reminders, simulated
 devices, usage and speech controls. No token is saved in browser storage.
-This is a single household administrator prototype, not an Internet-facing service.
+This is a private household prototype with optional separate profiles, not an Internet-facing service. See NEXT_INSTALL.md for extended capabilities and setup.
 
 Tests: `python -m unittest discover -s foundation/tests -v` and
 `node --check foundation/web/app.js`. Tests use real SQLite and mocked HTTP; they do
@@ -85,7 +85,7 @@ Cloud messages which use memory can remain in the temporary conversation history
 refresh the browser to start a new session. No persistent transcript by default.
 Usage records provider, model, status, latency and available token counts, not content.
 CSV export is available from the dashboard. No secrets in this public repository.
-No per-person household accounts yet, no end-to-end TLS or encryption at rest
+Separate local profile credentials and databases are supported; no voice identification, end-to-end TLS or encryption at rest
 implemented by this prototype. Keep it private; do not share access token.
 
 ## Backlog
@@ -93,16 +93,16 @@ implemented by this prototype. Keep it private; do not share access token.
 |---|---|---|
 | T01 | Architecture | Documented |
 | T02 | Core API and simulator | Implemented, tested |
-| T03 | Live LLM | Groq/OpenRouter adapters, mocked tests; account verification pending |
+| T03 | Live LLM | Groq/OpenRouter/Gemini/Cloudflare adapters, mocked tests; account verification pending |
 | T04 | Usage | Local daily/monthly metrics, model/token info when supplied, export; official quotas pending |
 | T05 | Hebrew quality | Evaluation suite ready, live testing pending |
-| T06 | Voice | STT/TTS adapters and push-to-talk UI; full duplex, VAD, wake word and live audio validation pending |
+| T06 | Voice | STT/TTS adapters, push-to-talk and local energy VAD foreground conversation; full duplex, wake word and live audio validation pending |
 | T07 | Smart home | Mock and guarded REST adapter tested; actual home/entity verification pending |
-| T08 | Memory | Explicit CRUD, temporary chat context; automatic learning, multi-user isolation pending |
-| T09 | Tasks/reminders | Persistent CRUD, simple Hebrew relative reminder, fixed UTC interval recurrence (24h/7d) and due inbox; background delivery and DST-aware calendar recurrence pending |
-| T10 | Current information | Local date/time, opt-in configured-location weather; search/calendar pending |
+| T08 | Memory | Explicit CRUD, isolated profiles, session context, opt-in preference suggestions, response tone; no silent learning |
+| T09 | Tasks/reminders | Persistent CRUD, simple Hebrew relative reminder, fixed UTC interval recurrence (24h/7d) and due inbox; server-side due inbox + optional generic HA notification; live push/audio delivery and DST-aware calendar recurrence pending |
+| T10 | Current information | Local date/time, opt-in weather and explicit Wikipedia/SearXNG research; calendar pending |
 | T11 | Mobile UI | Implemented, API and JS syntax checks passed; real browser/phone visual validation pending |
-| T12 | Hardware | Decision after voice validation; satellite/Assist integration pending |
+| T12 | Hardware | Decision after voice validation; candidate HA Assist conversation integration prepared; actual satellite validation pending |
 | T13 | Deployment | Docker/Compose and backup prepared; actual build/HA OS packaging and security review pending |
 | T14 | Household acceptance | Pending |
 
@@ -117,3 +117,5 @@ implemented by this prototype. Keep it private; do not share access token.
 Pi model/RAM and OS, private provider accounts and keys, approved entities, microphone
 and voice preference, real audio samples, local network/TLS deployment choice.
 No hardware purchase, household deployment or actual external cloud calls made.
+
+Extended configuration and profile privacy: see NEXT_INSTALL.md and .env.example. Back up each profile database separately.
