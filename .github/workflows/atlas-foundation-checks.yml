@@ -20,6 +20,8 @@ jobs:
       - run: python -m unittest discover -s foundation/tests -v
       - run: node --check foundation/web/app.js
       - run: node foundation/tests/test_vad.js
+      - run: node --check foundation/web/pcm.js
+      - run: node foundation/tests/test_pcm.js
       - run: python -m compileall -q home_assistant
       - name: Browser smoke test
         run: |
