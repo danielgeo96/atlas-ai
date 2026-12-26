@@ -1,0 +1,127 @@
+"""Explicit home control allowlist; never accepts arbitrary HA service names."""
+from dataclasses import dataclass
+import httpx
+import re
+import secrets
+from time import monotonic
+from threading import Lock
+
+
+@dataclass(frozen=True)
+class Device:
+    id: str
+    label: str
+    state: str
+    commands: tuple[str,...]
+    sensitive: bool=False
+
+
+DEMO = (
+    Device("light.living_room","אור בסלון","off",("on","off")),
+    Device("light.kitchen","אור במטבח","off",("on","off")),
+    Device("cover.balcony","תריס במרפסת","closed",("open","close")),
+    Device("switch.heater","אח חשמלי","off",("on","off"),True),
+    Device("sensor.plant","לחות בעציץ","42",()),
+    Device("binary_sensor.door","דלת כניסה","closed",()),
+)
+EXPECTED={"on":"on","off":"off","open":"open","close":"closed"}
+SERVICES={"light":{"on":"turn_on","off":"turn_off"},"switch":{"on":"turn_on","off":"turn_off"},"cover":{"open":"open_cover","close":"close_cover"}}
+
+
+class HomeError(Exception): pass
+
+
+class Home:
+    def __init__(self,state,devices=DEMO,client=None,base_url=None,token=None):
+        self.store=state
+        self.devices={d.id:d for d in devices}
+        self.client=client
+        self.base_url=base_url.rstrip("/") if base_url else None
+        self.token=token
+        self.pending={}
+        self.lock=Lock()
+        for d in devices:
+            if not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+",d.id):
+                raise ValueError("Invalid entity ID")
+            if not self.base_url:
+                state.execute("INSERT OR IGNORE INTO devices VALUES(?,?)",(d.id,d.state))
+
+    @property
+    def simulated(self): return not self.base_url
+
+    def request(self, method,path,**kwargs):
+        try:
+            r=self.client.request(method,self.base_url+path,headers={"Authorization":"Bearer "+self.token},**kwargs)
+            r.raise_for_status()
+            return r.json()
+        except (httpx.HTTPError,ValueError) as e:
+            raise HomeError("Home Assistant request failed") from None
+
+    def read(self,ident):
+        if ident not in self.devices: raise HomeError("Device not allowed")
+        if self.simulated:
+            return self.store.rows("SELECT state FROM devices WHERE id=?",(ident,))[0]["state"]
+        result=self.request("GET","/api/states/"+ident)
+        value=result.get("state") if isinstance(result,dict) else None
+        if not isinstance(value,str): raise HomeError("Invalid state")
+        return value
+
+    def list(self):
+        return [{"id":d.id,"label":d.label,"state":self.read(d.id),"commands":d.commands,"sensitive":d.sensitive} for d in self.devices.values()]
+
+    def command(self,ident,action):
+        d=self.devices.get(ident)
+        if not d or action not in d.commands or action not in SERVICES.get(ident.split(".")[0],{}):
+            raise HomeError("Action not allowed")
+        if d.sensitive:
+            with self.lock:
+                self.pending={k:v for k,v in self.pending.items() if v[2]>monotonic()}
+                if len(self.pending)>=100: raise HomeError("Too many pending confirmations")
+                key=secrets.token_urlsafe(24)
+                self.pending[key]=(ident,action,monotonic()+60)
+            return {"status":"confirmation_required","confirmation":key,"device":d.label,"action":action,"simulated":self.simulated}
+        return self._execute(ident,action)
+
+    def confirm(self,key):
+        with self.lock: item=self.pending.pop(key,None)
+        if not item or item[2]<monotonic(): raise HomeError("Invalid or expired confirmation")
+        return self._execute(item[0],item[1])
+
+    def _execute(self,ident,action):
+        expected=EXPECTED[action]
+        if self.simulated:
+            self.store.execute("UPDATE devices SET state=? WHERE id=?",(expected,ident))
+        else:
+            domain=ident.split(".")[0]
+            self.request("POST","/api/services/"+domain+"/"+SERVICES[domain][action],json={"entity_id":ident})
+        actual=self.read(ident)
+        return {"status":"verified" if actual==expected else "unverified","device":ident,"state":actual,"simulated":self.simulated}
+
+
+def configured_home(state,env):
+    """Live connection requires a separately reviewed, explicitly configured list."""
+    import json
+    from urllib.parse import urlsplit
+    if env.get("ATLAS_HA_ENABLED")!="yes": return Home(state)
+    url=env.get("ATLAS_HA_URL","")
+    secret=env.get("ATLAS_HA_TOKEN","")
+    parsed=urlsplit(url)
+    if parsed.scheme not in ("https","http") or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ("","/") or parsed.query or parsed.fragment or not secret:
+        raise ValueError("Invalid Home Assistant configuration")
+    if parsed.scheme=="http" and env.get("ATLAS_HA_LOCAL_HTTP_CONFIRMED")!="yes":
+        raise ValueError("HTTPS required unless trusted local HTTP explicitly confirmed")
+    data=json.loads(env.get("ATLAS_HA_DEVICES","[]"))
+    if not isinstance(data,list) or not data or len(data)>100: raise ValueError("Reviewed device list is required")
+    allow_writes=env.get("ATLAS_HA_WRITES_CONFIRMED")=="yes"
+    devices=[]
+    for obj in data:
+        if not isinstance(obj,dict): raise ValueError("Invalid device")
+        ident=obj["id"]; label=obj["label"]
+        if not isinstance(ident,str) or not isinstance(label,str) or not label.strip(): raise ValueError("Invalid device")
+        commands=obj.get("commands",[])
+        if not isinstance(commands,list) or any(x not in SERVICES.get(ident.split(".")[0],{}) for x in commands):
+            raise ValueError("Invalid action")
+        # Every live write requires confirmation. No locks, alarms or arbitrary services.
+        devices.append(Device(ident,label,"unknown",tuple(commands) if allow_writes else (),True))
+    if len({d.id for d in devices})!=len(devices): raise ValueError("Duplicate entity")
+    return Home(state,devices,httpx.Client(timeout=8,follow_redirects=False,trust_env=False),url,secret)
