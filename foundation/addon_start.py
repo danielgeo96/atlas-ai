@@ -13,7 +13,7 @@ TEXT={
     "gemini_api_key":"GEMINI_API_KEY","groq_api_key":"GROQ_API_KEY","openrouter_api_key":"OPENROUTER_API_KEY",
     "cloudflare_api_key":"CLOUDFLARE_API_KEY","cloudflare_account_id":"CLOUDFLARE_ACCOUNT_ID",
     "azure_speech_key":"AZURE_SPEECH_KEY","azure_speech_region":"AZURE_SPEECH_REGION",
-    "home_url":"ATLAS_HA_URL","home_token":"ATLAS_HA_TOKEN","home_devices_json":"ATLAS_HA_DEVICES",
+    "calendar_entity":"ATLAS_CALENDAR_ENTITY","searxng_url":"ATLAS_SEARXNG_URL","home_url":"ATLAS_HA_URL","home_token":"ATLAS_HA_TOKEN","home_devices_json":"ATLAS_HA_DEVICES",
     "weather_lat":"ATLAS_WEATHER_LAT","weather_lon":"ATLAS_WEATHER_LON","weather_label":"ATLAS_WEATHER_LABEL",
     "profiles_json":"ATLAS_PROFILES","speaker_entity":"ATLAS_SPEAKER_ENTITY","speaker_media_base":"ATLAS_SPEAKER_MEDIA_BASE","speaker_fetch_ip":"ATLAS_SPEAKER_FETCH_IP",
 }
@@ -22,7 +22,7 @@ FLAGS={
     "openrouter_free_only":"OPENROUTER_FREE_ONLY_CONFIRMED","cloudflare_free_only":"CLOUDFLARE_FREE_ONLY_CONFIRMED",
     "azure_f0_confirmed":"AZURE_F0_CONFIRMED","home_enabled":"ATLAS_HA_ENABLED",
     "home_local_http_confirmed":"ATLAS_HA_LOCAL_HTTP_CONFIRMED","home_writes_confirmed":"ATLAS_HA_WRITES_CONFIRMED","home_voice_writes_confirmed":"ATLAS_HA_VOICE_WRITES_CONFIRMED",
-    "wikipedia_enabled":"ATLAS_WIKIPEDIA_ENABLED","speaker_confirmed":"ATLAS_SPEAKER_CONFIRMED",
+    "calendar_writes_confirmed":"ATLAS_CALENDAR_WRITES_CONFIRMED","searxng_local_http_confirmed":"ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED","wikipedia_enabled":"ATLAS_WIKIPEDIA_ENABLED","speaker_confirmed":"ATLAS_SPEAKER_CONFIRMED",
 }
 
 def options_env(data):
