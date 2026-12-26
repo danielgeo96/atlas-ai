@@ -3,7 +3,8 @@ from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
+import re
 
 ROOT=Path(__file__).resolve().parent.parent
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -22,11 +23,11 @@ try:
         page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
         page.locator("#password").fill("fake-password")
         page.locator("#textStart").click()
-        page.wait_for_function('window.setup && !document.getElementById("text").disabled')
+        expect(page.locator("#text")).to_be_enabled()
         assert "התאריך המקומי" in page.evaluate("window.setup.systemInstruction.parts[0].text")
         page.locator("#text").fill("מה נשמע?")
         page.locator("#send").click()
-        page.wait_for_function('document.getElementById("state").textContent==="מדבר"')
+        expect(page.locator("#state")).to_have_text("מדבר")
         page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{interrupted:true}})})")
         assert page.locator("#interruptions").inner_text()=="1"
         page.evaluate("window.socket.onmessage({data:JSON.stringify({serverContent:{turnComplete:true}})})")
@@ -39,12 +40,12 @@ try:
         assert page.evaluate("window.fallbackCalls")==0
         page.locator("#allowFallback").check()
         page.locator("#textStart").click()
-        page.wait_for_function('!document.getElementById("text").disabled')
+        expect(page.locator("#text")).to_be_enabled()
         page.evaluate("window.socket.onmessage({data:JSON.stringify({error:{code:429,status:'RESOURCE_EXHAUSTED'}})})")
-        page.wait_for_function('document.getElementById("state").textContent==="מצב גיבוי"')
+        expect(page.locator("#state")).to_have_text("מצב גיבוי")
         page.locator("#text").fill("שאלה לגיבוי")
         page.locator("#send").click()
-        page.wait_for_function('document.getElementById("state").textContent.includes("groq")')
+        expect(page.locator("#state")).to_have_text(re.compile("groq"))
         assert page.evaluate("window.backupBody.text")=="שאלה לגיבוי"
         assert page.evaluate("window.backupBody.history.length")==0
         assert page.evaluate("window.fallbackCalls")==1
