@@ -21,7 +21,7 @@ def main():
             else:
                 raise RuntimeError("Server startup failed")
             with sync_playwright() as p:
-                b=p.chromium.launch(headless=True)
+                b=p.chromium.launch(headless=True,executable_path=os.environ.get("ATLAS_CHROMIUM_PATH") or None)
                 page=b.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))
