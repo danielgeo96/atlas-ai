@@ -45,3 +45,8 @@ New features in the extended branch:
 Python tests mock external services; browser smoke test on mobile viewport uses
 simulation; CI builds and starts Docker. These do not replace actual iPhone,
 Home Assistant OS, satellite or provider tests. No real deployment has been done.
+
+
+## New installation checkpoint
+
+The experimental HA OS app package is prepared, see [DOCS.md](DOCS.md). It includes configuration, an Ingress-only launch mode, provider options and optional HomePod replay. UI access and HA device control remain off until installation and explicit configuration. The cloud browser lab is separate; it still uses Gemini alone. Do not install a second Pi or expose any public port before testing the existing HA host.
