@@ -45,10 +45,10 @@ Contains personal data, so keep it private and encrypted at rest if appropriate.
 
 ## Real provider configuration (OFF by default)
 After checking account billing settings and official quotas, optionally set
-`ATLAS_LIVE_PROVIDERS=groq,openrouter` (omit unavailable providers), configure keys
+`ATLAS_LIVE_PROVIDERS=gemini,groq,openrouter,cloudflare` (omit unavailable providers), configure keys
 and explicitly confirm free-only plan for each. Groq allowlists two models;
 OpenRouter requires an explicit model ID ending in :free. No paid fallback models.
-A failed attempt counts against local caps; fallback is performed in Atlas.
+A failed attempt counts against local caps; fallback is performed in Atlas. Gemini Live is the recommended primary with native audio output and no artificial daily limit (`GEMINI_DAILY_LIMIT=0`); provider quotas still apply. The router rechecks recovering providers on the next user request after a persistent cooldown, respecting Retry-After when supplied.
 Local counters are NOT official provider quota/billing information. Groq's API key
 does not by itself prove a free plan. Azure must be an actual F0 resource.
 Disable billing/automatic replenishment and check caps in the provider dashboards.
@@ -71,7 +71,7 @@ and shows its transcription for review. Speech synthesis sends text to Azure.
 Audio is not written to disk by Atlas. Provider retention policies still apply.
 Local cap: 40 STT requests/day, 200,000 UTF-16 text units/month for TTS; official
 audio duration quotas are separate. Browser secure context and microphone permission
-are required. This is push-to-talk, not continuous listening or wake-word support.
+are required. The foreground browser prototype also supports continuous turns and experimental speech-triggered playback interruption. It is not an always-listening wake-word service; see [voice architecture](VOICE_ARCHITECTURE.md).
 Voice quality and iPhone compatibility must be tested with actual credentials. Browser and Docker runtime validation were blocked by missing working Chromium/Docker in the test environment.
 
 ## Home Assistant (OFF by default)
