@@ -14,7 +14,7 @@ def normalize(text):
 @dataclass(frozen=True)
 class WakeConfig:
     name: str = "אטלס"
-    greetings: tuple = ("היי","שלום")
+    greetings: tuple = ("היי","הי","שלום")
     idle_seconds: float = 25
 
     def __post_init__(self):
