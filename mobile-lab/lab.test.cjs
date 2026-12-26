@@ -19,3 +19,5 @@ assert.equal(sandbox.median([]),null);
 const instruction=sandbox.labInstruction('אוריון','חם',new Date(2026,11,26,12));
 assert(instruction.includes('אוריון'));assert(instruction.includes('2026'));assert(instruction.includes('אל תמציא מזג אוויר'));
 console.log('Conversation prompt and latency regression checks passed');
+
+assert(sandbox.canFallback('429 RESOURCE_EXHAUSTED'));assert(sandbox.canFallback('1006'));assert(!sandbox.canFallback('401'));assert(!sandbox.canFallback('403'));
