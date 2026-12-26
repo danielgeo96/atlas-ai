@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   groq:
-    if: github.repository == 'danielgeo96/atlas-ai' && github.event.head_commit.message == 'Run authorized free Groq smoke check' && github.run_attempt == 1
+    if: github.repository == 'danielgeo96/atlas-ai' && github.event.head_commit.message == 'Run authorized free Groq 120B smoke check' && github.run_attempt == 1
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -24,4 +24,5 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_FREE_ONLY_CONFIRMED: 'yes'
+          GROQ_MODEL: openai/gpt-oss-120b
         run: python -m foundation.checks.groq_live
