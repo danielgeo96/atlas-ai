@@ -90,3 +90,15 @@ without requiring another click. No continuous mic, no remote voice, and
 speech-only barge-in is not yet implemented in backup. This mode is opt-in,
 and actual Gemini history seeding, iOS autoplay and recognition quality
 still require live device verification.
+
+Encyclopedia lookup: explicit Hebrew "חפש בוויקיפדיה על ..." questions in
+backup mode and optional Gemini Live search_wikipedia tool. POST /v1/research
+is authenticated and accepts a single short query, rejects URLs and email
+addresses, and sends only that query to the Hebrew or English Wikipedia
+MediaWiki REST page search endpoint with an identifying User-Agent. At most
+three attributed result titles/descriptions with links; independent 20-attempt
+UTC daily cap, one in-flight lease, bounded response, no LLM call in backup.
+Search snippets are untrusted reference data, not an authoritative answer,
+general web search, or current-news retrieval. Wikipedia content is subject
+to its source page's licensing; links are included. Real API availability
+and voice tool behavior still require validation.
