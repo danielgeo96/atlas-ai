@@ -217,3 +217,56 @@ $('replay').addEventListener('play',()=>{if(current)close(current,'השיחה ה
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&current)close(current,'השיחה נסגרה כשהדף הוסתר');});window.addEventListener('pagehide',()=>{if(current)close();resetReplay();});
 try{$('name').value=localStorage.getItem('atlas-lab-name')||'אטלס';$('tone').value=localStorage.getItem('atlas-lab-tone')||'warm';}catch{}
 renderUsage();
+
+// Isolated text-only organizer demo. No provider requests, storage or transcript integration.
+function newPersonalDemo(){return {tasks:[],shopping:[],memories:[],reminders:[]};}
+function applyPersonalCommand(state,input,now=Date.now()){
+ const q=input.trim().replace(/[?!.]+$/,'').replace(/\s+/g,' ');
+ if(!q||q.length>200)return 'כתוב פקודה קצרה.';
+ const list=(items,label)=>items.length?label+': '+items.map(i=>i.text).join(', '):'אין פריטים פתוחים.';
+ const add=(items,text,label,extra={})=>{
+  if(!text||text.length>100)return 'כתוב פריט קצר.';
+  const existing=items.find(i=>i.text===text);
+  if(existing){Object.assign(existing,{done:false,...extra});return label+': '+text;}
+  if(items.length>=20)return 'רשימת ההדגמה מלאה. נקה אותה כדי להמשיך.';
+  items.push({text,done:false,...extra});return label+': '+text;
+ };
+ let m;
+ if(['מה המשימות שלי','מה המשימות'].includes(q))return list(state.tasks.filter(i=>!i.done),'המשימות שלך');
+ if(['מה ברשימת הקניות','מה צריך לקנות'].includes(q))return list(state.shopping.filter(i=>!i.done),'רשימת הקניות');
+ if(['מה אתה זוכר','מה אתה זוכר עליי'].includes(q))return list(state.memories,'אני זוכר');
+ if(q==='מה התזכורות שלי')return list(state.reminders,'התזכורות שלך');
+ if((m=q.match(/^(?:תוסיף|הוסף) (.+) לרשימת הקניות$/)))return add(state.shopping,m[1],'הוספתי לקניות');
+ if((m=q.match(/^(?:תוסיף|הוסף) משימה (.+)$/)))return add(state.tasks,m[1],'הוספתי משימה');
+ if((m=q.match(/^(?:תזכור|זכור) ש(.+)$/)))return add(state.memories,m[1],'שמרתי בהדגמה');
+ if((m=q.match(/^(סמן שקניתי|סיימתי משימה) (.+)$/))){
+  const item=(m[1]==='סמן שקניתי'?state.shopping:state.tasks).find(i=>i.text===m[2]);
+  if(!item)return 'הפריט לא נמצא.';item.done=true;return 'סימנתי כבוצע: '+item.text;
+ }
+ if((m=q.match(/^תזכיר לי (?:ב?עוד) (?:(\d{1,4}) )?(דקה|דקות|שעה|שעות|יום|ימים) (.+)$/))){
+  const minutes=Number(m[1]||1)*({דקה:1,דקות:1,שעה:60,שעות:60,יום:1440,ימים:1440}[m[2]]);
+  if(minutes<1||minutes>10080)return 'בחר זמן בין דקה לשבוע.';
+  return add(state.reminders,m[3],'קבעתי תזכורת בהדגמה',{due:now+minutes*60000});
+ }
+ return 'לא זיהיתי פקודת הדגמה. השתמש באחת הדוגמאות.';
+}
+let personalDemo=newPersonalDemo(),personalTimer=null;
+function renderPersonalDemo(now=Date.now()){
+ const parent=$('personalItems');parent.replaceChildren();
+ for(const [key,title] of Object.entries({tasks:'משימות',shopping:'קניות',memories:'זיכרונות',reminders:'תזכורות'})){
+  if(!personalDemo[key].length)continue;
+  const h=document.createElement('h3');h.textContent=title;parent.append(h);
+  for(const item of personalDemo[key]){
+   const p=document.createElement('p');
+   p.textContent=(item.done?'✓ ':item.due&&item.due<=now?'🔔 הגיע הזמן: ':'')+item.text+(item.due?' · '+new Date(item.due).toLocaleString('he-IL'):'');parent.append(p);
+  }
+ }
+}
+$('personalSend').onclick=()=>{
+ $('personalReply').textContent=applyPersonalCommand(personalDemo,$('personalCommand').value);
+ $('personalCommand').value='';renderPersonalDemo();
+ if(personalDemo.reminders.length&&!personalTimer)personalTimer=setInterval(()=>{if(!document.hidden)renderPersonalDemo();},1000);
+};
+$('personalCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('personalSend').click();}});
+$('personalClear').onclick=()=>{personalDemo=newPersonalDemo();clearInterval(personalTimer);personalTimer=null;$('personalReply').textContent='נתוני ההדגמה נמחקו.';$('personalCommand').value='';renderPersonalDemo();};
+window.addEventListener('pagehide',()=>{clearInterval(personalTimer);personalTimer=null;personalDemo=newPersonalDemo();$('personalCommand').value='';$('personalReply').textContent='';renderPersonalDemo();});
