@@ -14,7 +14,7 @@ try:
         page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        page.add_init_script("""window.fetch=async()=>({ok:true,json:async()=>({token:'fake-token'})});
+        page.add_init_script("""window.fallbackCalls=0;window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[]})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:'תשובת גיבוי',provider:'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
           window.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;this.bufferedAmount=0;window.socket=this;setTimeout(()=>this.onopen?.(),10)}
             send(s){let m=JSON.parse(s);if(m.setup){window.setup=m.setup;setTimeout(()=>this.onmessage?.({data:JSON.stringify({setupComplete:{}})}),10)}
               if(m.realtimeInput?.text){this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
@@ -33,6 +33,22 @@ try:
         assert page.locator("#medianLatency").inner_text().endswith("ms")
         page.locator("#stop").click()
         assert page.locator("#start").is_enabled()
+        # No provider request without affirmative opt-in.
+        page.locator("#backupStart").click()
+        assert "לאשר" in page.locator("#error").inner_text()
+        assert page.evaluate("window.fallbackCalls")==0
+        page.locator("#allowFallback").check()
+        page.locator("#textStart").click()
+        page.wait_for_function('!document.getElementById("text").disabled')
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({error:{code:429,status:'RESOURCE_EXHAUSTED'}})})")
+        page.wait_for_function('document.getElementById("state").textContent==="מצב גיבוי"')
+        page.locator("#text").fill("שאלה לגיבוי")
+        page.locator("#send").click()
+        page.wait_for_function('document.getElementById("state").textContent.includes("groq")')
+        assert page.evaluate("window.backupBody.text")=="שאלה לגיבוי"
+        assert page.evaluate("window.backupBody.history.length")==0
+        assert page.evaluate("window.fallbackCalls")==1
+        page.locator("#stop").click()
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth===window.innerWidth")
         browser.close()
