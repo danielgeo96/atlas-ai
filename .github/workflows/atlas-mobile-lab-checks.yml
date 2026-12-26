@@ -1,0 +1,22 @@
+name: Atlas mobile lab checks
+on:
+  pull_request:
+    paths:
+      - 'mobile-lab/**'
+      - '.github/workflows/atlas-mobile-lab-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check mobile-lab/lab.js
+      - run: node mobile-lab/lab.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python mobile-lab/browser_smoke.py
