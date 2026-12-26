@@ -117,3 +117,66 @@ cloud history. The provider cascade and recovery are covered by deterministic
 tests with simulated quota errors; actual upstream quota resets remain governed
 by each service. Wake detection preserves original punctuation in the utterance
 after the wake phrase (including reminder times).
+
+## Timer, recurrence and private context
+
+Try "שים טיימר ל-5 דקות בשם פסטה", "מה הטיימרים שלי",
+"בטל טיימר פסטה", or "תזכיר לי כל יום ב-08:30 לשתות מים".
+Timers and reminders are local, durable, and independent of model quotas.
+The notification worker checks approximately every five seconds; the private
+dashboard polls every three seconds. When closed, an audible device alarm
+is not guaranteed. A generic Home Assistant notification (if enabled) contains
+no reminder text. Recurring reminders keep the configured household wall time
+across daylight saving changes. Nonexistent recurrence times are skipped;
+ambiguous recurrence times use the first occurrence. Older records keep UTC.
+
+The conversation clear button discards the local session context and transcript.
+It does not erase provider-side logs, stored memories, tasks, or the calendar.
+A new context includes the configured local date/time. Explicitly opted-in memory
+is relevance-ranked, bounded, and never included when the memory toggle is off.
+
+## General internet search (optional, disabled)
+
+Configure a trusted SearXNG endpoint with JSON output using `searxng_url`
+(or `ATLAS_SEARXNG_URL`). HTTPS is default; set the local HTTP confirmation
+only for a reviewed trusted LAN deployment. No public instance is assumed.
+Ask "חפש באינטרנט מידע על ...". Results include up to three HTTPS source
+links and source snippets. Results are not independently verified or
+automatically fed into a model. The search term goes to the configured service.
+This does not require a paid AI subscription, but the search instance itself
+must be available and its upstream usage policies respected.
+
+## Google Calendar (optional, owner only, disabled)
+
+Use the official Home Assistant Google Calendar integration to authorize the
+selected account and identify exactly one approved `calendar.*` entity:
+https://www.home-assistant.io/integrations/google/
+Set `calendar_entity` in Atlas while HA is connected, but leave
+`calendar_writes_confirmed: false` initially. Atlas requests the agenda from HA
+only on explicit owner request. A shared-profile token cannot use this endpoint.
+Try "מה יש לי ביומן היום" or the Today/Tomorrow buttons. The title and time
+are displayed locally; descriptions, locations and attendee data are not used.
+
+Only after read-only acceptance, separately authorize HA read-write access and
+enable `calendar_writes_confirmed`. Create a timed event through the dashboard
+with explicit title and start/end. A one-time two-minute confirmation presents
+the event before submission. Voice creation does not submit a write.
+There are no invitations, edits or deletions in this candidate.
+A successful HA service request is reported as submitted, not verified in
+Google Calendar; check the real calendar before retrying an uncertain result.
+No Google credentials are stored in Atlas. Live OAuth, real calendar data and
+service execution have not been tested; the API was tested with mocked HA.
+
+## Diagnostics, installation and test readiness
+
+Run `python -m foundation.checks.preflight` on a standalone host, optionally
+with `--data-dir /data` and `--options /path/to/private/options.json` to validate
+the setup without printing secrets. Never publish this file. It reports arch,
+available RAM, disk space and whether the directory is writable; this is not
+a hardware benchmark. Do not purchase a second Pi before measuring the current
+Home Assistant host with Atlas in simulation.
+
+Run `python -m foundation.checks.load_smoke` for 160 synthetic concurrent
+requests (12 workers, two simulated providers capped at 30 each). It validates
+that 60 succeed and 100 are blocked by local caps, including after restarting.
+Latency results refer to local mock processing, not real provider or Pi latency.
