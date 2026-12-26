@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
-from .core import Completion, Unavailable
+from .core import Completion, Unavailable, TurnCancelled
 
 
 def failure(code=None, reason=""):
@@ -29,14 +29,20 @@ def wav(pcm):
     return output.getvalue()
 
 
-def live_complete(text,model,key,system,connector=connect):
+def live_complete(text,model,key,system,connector=connect,*,emit_audio=None,cancelled=lambda:False):
     deadline=time.monotonic()+22
     url="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?"+urlencode({"key":key})
     audio=bytearray();transcripts=[];usage={}
     def receive(ws):
-        remaining=deadline-time.monotonic()
-        if remaining<=0:raise Unavailable("Gemini Live timed out")
-        message=json.loads(ws.recv(timeout=remaining))
+        while True:
+            if cancelled():raise TurnCancelled()
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise Unavailable("Gemini Live timed out")
+            try:
+                message=json.loads(ws.recv(timeout=min(remaining,.25) if emit_audio else remaining))
+                break
+            except TimeoutError:
+                if not emit_audio:raise
         if "error" in message:
             e=message["error"]
             raise failure(e.get("code"),e.get("status","")+" "+e.get("message",""))
@@ -58,8 +64,10 @@ def live_complete(text,model,key,system,connector=connect):
                     if not data:continue
                     if data.get("mimeType") not in ("audio/pcm;rate=24000","audio/pcm"):
                         raise Unavailable("Unexpected audio format")
-                    audio.extend(base64.b64decode(data["data"],validate=True))
-                    if len(audio)>2_000_000:raise Unavailable("Audio response too long")
+                    chunk=base64.b64decode(data["data"],validate=True)
+                    if len(chunk)%2 or len(audio)+len(chunk)>2_000_000:raise Unavailable("Invalid or excessive audio")
+                    audio.extend(chunk)
+                    if emit_audio and chunk:emit_audio(chunk)
                 if s.get("turnComplete"):
                     reply="".join(transcripts).strip()
                     if not reply or not audio or len(audio)%2:raise Unavailable("Incomplete Gemini Live response")
