@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+const newSession=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+let session=newSession();
 let token='', config=null, recorder=null, stream=null, timer=null, audio=null, audioUrl=null, poll=null, chunks=[];
 let conversation=null, busy=false, playbackDone=null, playbackGeneration=0;
 const labels={on:'הדלקה',off:'כיבוי',open:'פתיחה',close:'סגירה'};
@@ -16,7 +17,7 @@ function click(id,fn){$(id).onclick=async()=>{try{$('error').textContent='';awai
 function row(parent,text,buttons=[]){const r=document.createElement('div');r.className='item';const s=document.createElement('span');s.textContent=text;r.append(s);for(const [label,fn] of buttons){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{try{await fn();}catch(e){error(e);}};r.append(b);}parent.append(r);}
 function msg(text){const p=document.createElement('div');p.className='message';p.textContent=text;$('chat').append(p);}
 function clear(id){$(id).replaceChildren();}
-function stopAudio(){playbackGeneration++;if(audio){audio.pause();audio=null;}if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null;}if(playbackDone){const done=playbackDone;playbackDone=null;done();}}
+function stopAudio(){playbackGeneration++;conversation?.player?.stop();if(audio){audio.pause();audio=null;}if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null;}if(playbackDone){const done=playbackDone;playbackDone=null;done();}}
 async function speak(text,native){if(!config.tts&&!native)return;stopAudio();const generation=playbackGeneration;const blob=native?new Blob([Uint8Array.from(atob(native),c=>c.charCodeAt(0))],{type:"audio/wav"}):await call('/v1/voice/speak','POST',{text});if(generation!==playbackGeneration)return;audioUrl=URL.createObjectURL(blob);audio=new Audio(audioUrl);const ended=new Promise(resolve=>{playbackDone=resolve;audio.onended=stopAudio;audio.onerror=stopAudio;});try{await audio.play();await ended;}catch(e){stopAudio();throw e;}}
 async function refresh(){
   const [usage,devices,tasks,memories,reminders]=await Promise.all([config.admin?call('/v1/usage'):Promise.resolve({attempts:[]}),config.home_access?call('/v1/home'):Promise.resolve([]),call('/v1/tasks'),call('/v1/memories'),call('/v1/reminders')]);
@@ -43,13 +44,54 @@ click('exportUsage',async()=>{const r=await fetch('/v1/usage/export',{headers:{A
 click('addTask',async()=>{await call('/v1/tasks','POST',{text:$('taskText').value});$('taskText').value='';await refresh();});
 click('addReminder',async()=>{const due=new Date($('reminderWhen').value);if(!Number.isFinite(due.valueOf()))throw new Error('בחר מועד');await call('/v1/reminders','POST',{text:$('reminderText').value,due:due.toISOString(),repeat_days:Number($('repeat').value)});$('reminderText').value='';await refresh();});
 click('addMemory',async()=>{await call('/v1/memories','POST',{label:$('memoryLabel').value,content:$('memoryText').value});$('memoryLabel').value='';$('memoryText').value='';await refresh();});
-click('mute',stopAudio);
+click('mute',()=>{stopAudio();if(conversation)cancelVoiceTurn(conversation);});
 click('mic',async()=>{stopAudio();stream=await navigator.mediaDevices.getUserMedia({audio:true});try{recorder=new MediaRecorder(stream);chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);recorder.onstop=async()=>{clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());$('mic').disabled=true;$('stop').disabled=true;try{const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});chunks=[];const r=await call('/v1/voice/transcribe','POST',blob,blob.type);$('message').value=r.text;}catch(e){error(e);}finally{$('mic').disabled=false;}};recorder.start();$('mic').disabled=true;$('stop').disabled=false;timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},30000);}catch(e){stream.getTracks().forEach(t=>t.stop());throw e;}});
 click('stop',()=>{if(recorder?.state==='recording')recorder.stop();});
 
+// One request per turn; superseding speech cancels its HTTP stream and queued sound.
+async function streamVoice(c,text){
+ if(!text||!c.active)return;
+ const generation=++c.generation,controller=new AbortController();c.request=controller;
+ const current=()=>c.active&&conversation===c&&c.generation===generation&&!controller.signal.aborted;
+ let heard=false,finished=false;
+ msg('אתה: '+text);$('voiceInfo').textContent='מכין תשובה...';
+ try{
+  const res=await fetch('/v1/chat/stream',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Atlas-Session':session,'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({text,use_memory:$('useMemory').checked,voice_response:true})});
+  if(!res.ok||!res.body)throw new Error('לא ניתן לפתוח שיחה קולית');
+  const reader=res.body.getReader(),decoder=new TextDecoder();let pending='';
+  const apply=async line=>{
+   if(!current()||!line)return;
+   const e=JSON.parse(line);
+   if(e.type==='audio'){
+    if(finished)throw new Error('Invalid audio stream');
+    c.player.push(Uint8Array.from(atob(e.pcm),v=>v.charCodeAt(0)));heard=true;
+    $('voiceInfo').textContent='מדבר — אפשר לקטוע בכל רגע.';
+   }else if(e.type==='final'){
+    if(finished)throw new Error('Duplicate voice response');finished=true;
+    msg((config.assistant_name||'אטלס')+': '+e.answer.text);
+    if(!heard&&current()&&config.tts)speak(e.answer.text).catch(error);
+    refresh().catch(error);
+   }else if(e.type==='error'){throw new Error('התשובה הקולית הופסקה');}
+  };
+  try{
+   while(current()){
+    const {done,value}=await reader.read();
+    if(done)break;
+    pending+=decoder.decode(value,{stream:true});
+    if(pending.length>2_000_000)throw new Error('Voice stream too large');
+    const lines=pending.split('\n');pending=lines.pop();
+    for(const line of lines)await apply(line);
+   }
+   if(current()){pending+=decoder.decode();if(pending.trim())await apply(pending);if(!finished)throw new Error('תשובה קולית לא הושלמה');}
+  }finally{await reader.cancel().catch(()=>{});}
+ }catch(e){if(current()){c.player.stop();throw e;}}
+ finally{if(current()){c.request=null;c.lastActivity=performance.now();$('voiceInfo').textContent='מקשיב למשפט הבא...';}}
+}
 // Foreground voice prototype with local VAD and playback interruption.
+function cancelVoiceTurn(c){c.generation++;c.request?.abort();c.request=null;c.player.stop();stopAudio();}
 function endConversation(){
  const c=conversation;conversation=null;
+ if(c)cancelVoiceTurn(c);session=newSession();
  if(c){c.active=false;clearInterval(c.tick);clearTimeout(c.limit);if(c.rec?.state==='recording'){c.discard=true;c.rec.stop();}c.stream.getTracks().forEach(t=>t.stop());c.ctx.close().catch(()=>{});}
  stopAudio();$('endContinuous').disabled=true;$('continuous').disabled=!config?.stt||!(config?.tts||config?.native_voice);$('mic').disabled=!config?.stt;
  $('voiceInfo').textContent='שיחה רציפה הסתיימה. המיקרופון סגור.';
@@ -64,15 +106,17 @@ async function startConversation(){
   if(document.hidden)throw new Error('יש להישאר במסך בזמן השיחה');
   ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
   const analyzer=ctx.createAnalyser();analyzer.fftSize=1024;ctx.createMediaStreamSource(media).connect(analyzer);
-  const c={active:true,ctx,stream:media,analyzer,detector:new TurnDetector(),rec:null,discard:false,waiting:false};
+  session=newSession();
+  const c={active:true,ctx,stream:media,analyzer,detector:new TurnDetector(),player:new PCMPlayer(ctx),rec:null,discard:false,waiting:false,generation:0,request:null,lastActivity:performance.now()};
   conversation=c;$('continuous').disabled=true;$('mic').disabled=true;$('endContinuous').disabled=false;$('voiceInfo').textContent='מקשיב — לאחר שתיקה אשלח את המשפט ואשמיע תשובה.';
   const data=new Float32Array(analyzer.fftSize);
   c.tick=setInterval(()=>{
    if(!c.active||c.waiting||busy)return;
+   if(!c.rec&&!c.request&&!audio&&!c.player.playing){if(performance.now()-c.lastActivity>25000){endConversation();return;}}else c.lastActivity=performance.now();
    analyzer.getFloatTimeDomainData(data);let power=0;for(const x of data)power+=x*x;
    const event=c.detector.sample(Math.sqrt(power/data.length),performance.now());
    if(event==='start'){
-    stopAudio();
+    cancelVoiceTurn(c);c.lastActivity=performance.now();
     try{c.rec=new MediaRecorder(media);const parts=[];c.discard=false;
      c.rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
      c.rec.onstop=async()=>{
@@ -81,8 +125,12 @@ async function startConversation(){
        $('voiceInfo').textContent='מעבד משפט...';const blob=new Blob(parts,{type:c.rec.mimeType||'audio/webm'});
        if(blob.size>2000000)throw new Error('ההקלטה גדולה מדי');
        const r=await call('/v1/voice/transcribe','POST',blob,blob.type);
-       if(c.active&&r.text)await sendText(r.text,()=>c.active&&conversation===c,true);
-      }catch(e){if(c.active){error(e);endConversation();}}finally{c.rec=null;c.waiting=false;c.detector.reset();if(c.active)$('voiceInfo').textContent='מקשיב למשפט הבא...';}
+       if(c.active&&r.text){
+        const q=r.text.trim();
+        if(/^(סיים שיחה|סיום שיחה|להתראות)[.!? ]*$/.test(q)){endConversation();return;}
+        if(!/^(עצור|תעצור|שקט|רגע)[.!? ]*$/.test(q))streamVoice(c,q).catch(e=>{if(c.active&&e.name!=='AbortError')error(e);});
+       }
+      }catch(e){if(c.active){error(e);endConversation();}}finally{c.rec=null;c.waiting=false;c.detector.reset();c.lastActivity=performance.now();if(c.active&&!c.request)$('voiceInfo').textContent='מקשיב למשפט הבא...';}
      };c.rec.start();
     }catch(e){error(e);endConversation();}
    }else if((event==='end'||event==='discard')&&c.rec?.state==='recording'){
