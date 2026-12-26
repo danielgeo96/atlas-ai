@@ -1,0 +1,19 @@
+services:
+  atlas:
+    build:
+      context: ..
+      dockerfile: foundation/Dockerfile
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - atlas-data:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
+volumes:
+  atlas-data:
