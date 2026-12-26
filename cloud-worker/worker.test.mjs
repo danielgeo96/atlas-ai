@@ -77,3 +77,30 @@ test("quota database failure fails closed",async()=>{
   assert.equal((await h(f.req("/v1/fallback",{text:"hi"}),f.env)).status,503);
   assert.equal(calls,0);
 });
+test("live weather intent uses only public weather data and separate quota",async()=>{
+  const f=fixture();let calls=[];
+  const h=createHandler(async(url,opts)=>{
+    calls.push({url,opts});
+    return Response.json({current:{time:"2026-12-26T14:00",temperature_2m:17.3},daily:{time:["2026-12-26","2026-12-27"],temperature_2m_min:[12,10],temperature_2m_max:[19,18],precipitation_probability_max:[20,70]}});
+  },f.clock);
+  const response=await h(f.req("/v1/fallback",{text:"מה המזג אוויר בפתח תקווה"}),f.env);
+  assert.equal(response.status,200);const today=await response.json();
+  assert.equal(today.provider,"weather");assert.match(today.text,/17.3/);
+  assert.equal(calls.length,1);assert.equal(new URL(calls[0].url).hostname,"api.open-meteo.com");
+  assert(!calls[0].opts.headers);
+  const tomorrow=await (await h(f.req("/v1/weather",{day:"tomorrow"}),f.env)).json();
+  assert.match(tomorrow.text,/70 אחוז/);assert.equal(tomorrow.forecast_date,"2026-12-27");
+  assert.equal((await h(f.req("/v1/weather",{day:"today"},"wrong"),f.env)).status,401);
+  assert.equal((await h(f.req("/v1/weather",{day:"today",city:"other"}),f.env)).status,400);
+  assert.equal((await (await h(f.req("/v1/fallback",{text:"מה מזג האוויר בפריז"}),f.env)).json()).model,"local");
+  assert.equal(calls.length,2);
+  const status=await (await h(f.req("/v1/fallback/status"),f.env)).json();
+  assert(status.providers.every(p=>p.attempts===0));
+});
+test("bad weather data fails without inventing a forecast or calling paid providers",async()=>{
+  const f=fixture();let calls=0;
+  const h=createHandler(async()=>{calls++;return Response.json({current:{temperature_2m:100}})},f.clock);
+  assert.equal((await h(f.req("/v1/weather",{day:"today"}),f.env)).status,503);
+  assert.equal((await h(f.req("/v1/weather",{day:"today"}),f.env)).status,503);
+  assert.equal(calls,1);
+});
