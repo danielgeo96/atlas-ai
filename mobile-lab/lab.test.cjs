@@ -21,3 +21,6 @@ assert(instruction.includes('אוריון'));assert(instruction.includes('2026')
 console.log('Conversation prompt and latency regression checks passed');
 
 assert(sandbox.canFallback('429 RESOURCE_EXHAUSTED'));assert(sandbox.canFallback('1006'));assert(!sandbox.canFallback('401'));assert(!sandbox.canFallback('403'));
+
+assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:false},{lang:"en-US",localService:true}]),undefined);
+assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:true}]).lang,"he-IL");
