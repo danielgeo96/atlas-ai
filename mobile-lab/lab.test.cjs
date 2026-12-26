@@ -24,3 +24,5 @@ assert(sandbox.canFallback('429 RESOURCE_EXHAUSTED'));assert(sandbox.canFallback
 
 assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:false},{lang:"en-US",localService:true}]),undefined);
 assert.equal(sandbox.localHebrewVoice([{lang:"he-IL",localService:true}]).lang,"he-IL");
+
+const questionWav=sandbox.wave([pcm],16000);assert.equal(new DataView(questionWav.buffer).getUint32(24,true),16000);assert.equal(new DataView(questionWav.buffer).getUint32(28,true),32000);
