@@ -46,6 +46,29 @@ class Extended(unittest.TestCase):
         self.assertEqual(self.req("POST","/v1/chat","shared",{"text":"תדליק את האור בסלון"}).json()["provider"],"local")
         self.assertEqual(self.home.read("light.living_room"),"off")
 
+    def test_shopping_profile_crud_and_dedup(self):
+        self.assertEqual(self.client.get("/v1/shopping").status_code,401)
+        result=self.req("POST","/v1/chat",body={"text":"תוסיף חלב לרשימת הקניות"}).json()
+        self.assertEqual(result["provider"],"local")
+        self.assertIn("חלב",result["text"])
+        items=self.req("GET","/v1/shopping").json()
+        self.assertEqual(len(items),1)
+        item=items[0];path="/v1/shopping/"+item["id"]
+        self.assertEqual(State(self.path).shopping(),items)
+        self.assertEqual(self.req("GET","/v1/shopping","guest").json(),[])
+        self.assertEqual(self.req("PATCH",path,"guest",{"done":True}).status_code,404)
+        self.assertEqual(self.req("DELETE",path,"guest").status_code,404)
+        self.assertEqual(self.req("PATCH",path,body={"done":True}).status_code,200)
+        self.assertTrue(self.state.shopping()[0]["done"])
+        self.assertIn("ריקה",self.req("POST","/v1/chat",body={"text":"מה ברשימת הקניות"}).json()["text"])
+        self.assertEqual(self.req("POST","/v1/shopping",body={"text":"  חלב  "}).json()["id"],item["id"])
+        self.assertFalse(self.state.shopping()[0]["done"])
+        self.assertEqual(self.req("POST","/v1/shopping",body={"text":"   "}).status_code,422)
+        self.assertEqual(self.req("POST","/v1/chat",body={"text":"סמן שקניתי חלב"}).json()["provider"],"local")
+        self.assertTrue(self.state.shopping()[0]["done"])
+        self.assertEqual(self.req("DELETE",path).status_code,200)
+        self.assertEqual(self.state.shopping(),[])
+
     def test_confirmation_bound_to_profile(self):
         r=self.req("POST","/v1/home/command","owner",{"entity":"switch.heater","action":"on"}).json()
         self.assertEqual(self.req("POST","/v1/home/confirm","guest",{"confirmation":r["confirmation"]}).status_code,422)
