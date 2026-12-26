@@ -32,6 +32,7 @@ class Memory(BaseModel):
 class Reminder(BaseModel):
     text: str = Field(min_length=1,max_length=500)
     due: datetime
+    repeat_days: int = 0
 
 
 class Command(BaseModel):
@@ -151,7 +152,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.post('/v1/reminders',dependencies=protected)
     def reminder(body:Reminder):
-        try: return state.add_reminder(body.text,body.due)
+        try: return state.add_reminder(body.text,body.due,body.repeat_days)
         except ValueError: raise HTTPException(422,"Invalid reminder") from None
 
     @app.post('/v1/reminders/{ident}/ack',dependencies=protected)
