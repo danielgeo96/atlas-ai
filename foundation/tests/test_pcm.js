@@ -13,3 +13,8 @@ assert(p.playing);
 p.stop();assert.equal(stopped.length,2);assert(!p.playing);
 assert.throws(()=>p.push(Uint8Array.from([1])));
 console.log('PCM scheduling and cancellation passed');
+const {pcmWav}=require('../web/pcm.js');
+const wav=pcmWav([Uint8Array.from([0,128]),Uint8Array.from([255,127])]);
+assert.equal(Buffer.from(wav.subarray(0,4)).toString(),'RIFF');
+assert.equal(new DataView(wav.buffer).getUint32(24,true),24000);
+assert.equal(new DataView(wav.buffer).getUint32(40,true),4);
