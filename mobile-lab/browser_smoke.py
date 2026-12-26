@@ -15,7 +15,7 @@ try:
         page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
-        page.add_init_script("""window.fallbackCalls=0;window.sttCalls=0;window.nativeQuestions=[];window.seedHistory=null;window.spokenCount=0;Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{lang:'he-IL',localService:true}],speak:u=>{window.spokenCount++;document.body.dataset.spoken=u.text;},cancel:()=>{document.body.dataset.cancelled='yes';}},configurable:true});window.SpeechSynthesisUtterance=class{constructor(t){this.text=t;}};window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/transcribe')){window.sttCalls++;window.sttBytes=options.body.byteLength;return {ok:true,json:async()=>({text:'שלום מה נשמע',provider:'groq-stt'})};}if(String(url).endsWith('/v1/weather'))return {ok:true,json:async()=>({text:'תחזית אמיתית לדוגמה',provider:'weather'})};if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[],voice:{enabled:true,limit:20,attempts:0}})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:window.backupBody.text.includes('מזג')?'תחזית לדוגמה':'תשובת גיבוי',provider:window.backupBody.text.includes('מזג')?'weather':'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
+        page.add_init_script("""window.fallbackCalls=0;window.sttCalls=0;window.researchCalls=0;window.nativeQuestions=[];window.seedHistory=null;window.spokenCount=0;Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{lang:'he-IL',localService:true}],speak:u=>{window.spokenCount++;document.body.dataset.spoken=u.text;},cancel:()=>{document.body.dataset.cancelled='yes';}},configurable:true});window.SpeechSynthesisUtterance=class{constructor(t){this.text=t;}};window.fetch=async(url,options)=>{if(String(url).endsWith('/v1/transcribe')){window.sttCalls++;window.sttBytes=options.body.byteLength;return {ok:true,json:async()=>({text:'שלום מה נשמע',provider:'groq-stt'})};}if(String(url).endsWith('/v1/research')){window.researchCalls++;window.researchBody=JSON.parse(options.body);return {ok:true,json:async()=>({text:'מידע לדוגמה מוויקיפדיה',provider:'research',sources:[{title:'מקור בדיקה',url:'https://he.wikipedia.org/wiki/Test'},{title:'אסור',url:'https://evil.test/wiki/Test'}]})};}if(String(url).endsWith('/v1/weather'))return {ok:true,json:async()=>({text:'תחזית אמיתית לדוגמה',provider:'weather'})};if(String(url).endsWith('/v1/fallback/status'))return {ok:true,json:async()=>({enabled:true,providers:[],voice:{enabled:true,limit:20,attempts:0}})};if(String(url).endsWith('/v1/fallback')){window.fallbackCalls++;window.backupBody=JSON.parse(options.body);if(window.backupBody.text.includes('וויקיפדיה'))return {ok:true,json:async()=>({text:'תוצאות חיפוש',provider:'research',sources:[{title:'תוצאת אנציקלופדיה',url:'https://he.wikipedia.org/wiki/Test'}]})};return {ok:true,json:async()=>({text:window.backupBody.text.includes('מזג')?'תחזית לדוגמה':'תשובת גיבוי',provider:window.backupBody.text.includes('מזג')?'weather':'groq'})};}return {ok:true,json:async()=>({token:'fake-token'})};};
           window.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;this.bufferedAmount=0;window.socket=this;setTimeout(()=>this.onopen?.(),10)}
             send(s){let m=JSON.parse(s);if(m.setup){window.setup=m.setup;const fail=window.failNextSetup;window.failNextSetup=false;setTimeout(()=>this.onmessage?.({data:JSON.stringify(fail?{error:{code:429,status:"RESOURCE_EXHAUSTED"}}:{setupComplete:{}})}),10)}
               if(m.clientContent)window.seedHistory=m.clientContent;if(m.toolResponse){window.toolResponse=m.toolResponse;document.body.dataset.toolResponse=m.toolResponse.functionResponses[0].response.result;}if(m.realtimeInput?.text){window.nativeQuestions.push(m.realtimeInput.text);this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
@@ -23,12 +23,19 @@ try:
         page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
         page.locator("#password").fill("fake-password")
         page.locator("#weatherVoice").check()
+        page.locator("#researchVoice").check()
         page.locator("#textStart").click()
         expect(page.locator("#text")).to_be_enabled()
         assert "התאריך המקומי" in page.evaluate("window.setup.systemInstruction.parts[0].text")
         assert page.evaluate("window.setup.tools[0].functionDeclarations[0].name")=="get_city_weather"
         page.evaluate("window.socket.onmessage({data:JSON.stringify({toolCall:{functionCalls:[{id:'w1',name:'get_city_weather',args:{day:'today',city:'נורטהיים'}}]}})})")
         expect(page.locator("body")).to_have_attribute("data-tool-response","תחזית אמיתית לדוגמה")
+        assert page.evaluate("window.setup.tools[0].functionDeclarations[1].name")=="search_wikipedia"
+        page.evaluate("window.socket.onmessage({data:JSON.stringify({toolCall:{functionCalls:[{id:'r1',name:'search_wikipedia',args:{query:'איינשטיין'}}]}})})")
+        expect(page.locator("body")).to_have_attribute("data-tool-response","מידע לדוגמה מוויקיפדיה")
+        expect(page.get_by_role("link",name="מקור בדיקה")).to_have_attribute("href","https://he.wikipedia.org/wiki/Test")
+        assert page.get_by_role("link",name="אסור").count()==0
+        assert page.evaluate("window.researchBody.query")=="איינשטיין"
         page.locator("#text").fill("מה נשמע?")
         page.locator("#send").click()
         expect(page.locator("#state")).to_have_text("מדבר")
@@ -129,6 +136,10 @@ try:
         assert page.evaluate("window.fallbackCalls")==5
         assert page.evaluate("window.sttCalls")==2
         assert page.evaluate("window.spokenCount")==2
+        page.locator("#text").fill("חפש בוויקיפדיה על אלברט איינשטיין")
+        page.locator("#send").click()
+        expect(page.locator("#state")).to_have_text(re.compile("ויקיפדיה"))
+        expect(page.get_by_role("link",name="תוצאת אנציקלופדיה")).to_have_attribute("href","https://he.wikipedia.org/wiki/Test")
         page.locator("#stop").click()
         assert not errors,errors
         assert page.evaluate("document.documentElement.scrollWidth===window.innerWidth")
