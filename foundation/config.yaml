@@ -1,5 +1,5 @@
 name: Atlas AI
-version: "0.2.0"
+version: "0.3.0"
 slug: atlas_ai
 description: Personal voice assistant, private local state, optional free-only models.
 url: https://github.com/danielgeo96/atlas-ai/tree/atlas-core-foundation/foundation
@@ -45,6 +45,10 @@ options:
   weather_lat: ""
   weather_lon: ""
   weather_label: ""
+  calendar_entity: ""
+  calendar_writes_confirmed: false
+  searxng_url: ""
+  searxng_local_http_confirmed: false
   wikipedia_enabled: false
   speaker_confirmed: false
   speaker_entity: ""
@@ -78,6 +82,10 @@ schema:
   weather_lat: str?
   weather_lon: str?
   weather_label: str?
+  calendar_entity: str?
+  calendar_writes_confirmed: bool
+  searxng_url: str?
+  searxng_local_http_confirmed: bool
   wikipedia_enabled: bool
   speaker_confirmed: bool
   speaker_entity: str?
