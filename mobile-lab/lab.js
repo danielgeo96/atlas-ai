@@ -243,6 +243,11 @@ function applyPersonalCommand(state,input,now=Date.now()){
   const item=(m[1]==='סמן שקניתי'?state.shopping:state.tasks).find(i=>i.text===m[2]);
   if(!item)return 'הפריט לא נמצא.';item.done=true;return 'סימנתי כבוצע: '+item.text;
  }
+ if((m=q.match(/^(?:שים|תשים|הפעל) טיימר ל[ -]?(\d{1,5}) (שניות|שנייה|דקות|דקה|שעות|שעה)(?: בשם (.+))?$/))){
+  const seconds=Number(m[1])*({שניות:1,שנייה:1,דקות:60,דקה:60,שעות:3600,שעה:3600}[m[2]]);
+  if(seconds<1||seconds>86400)return 'בחר טיימר בין שנייה ל-24 שעות.';
+  return add(state.reminders,m[3]||'טיימר','הפעלתי טיימר בהדגמה',{due:now+seconds*1000});
+ }
  if((m=q.match(/^תזכיר לי (?:ב?עוד) (?:(\d{1,4}) )?(דקה|דקות|שעה|שעות|יום|ימים) (.+)$/))){
   const minutes=Number(m[1]||1)*({דקה:1,דקות:1,שעה:60,שעות:60,יום:1440,ימים:1440}[m[2]]);
   if(minutes<1||minutes>10080)return 'בחר זמן בין דקה לשבוע.';
@@ -304,3 +309,37 @@ $('homeDemoCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preven
 function resetHomeDemo(){homeDemo=newHomeDemo();$('homeDemoCommand').value='';$('homeDemoReply').textContent='';renderHomeDemo();}
 $('homeDemoReset').onclick=resetHomeDemo;
 window.addEventListener('pagehide',resetHomeDemo);
+
+// Wake policy simulation, using typed transcripts only. It never opens a microphone.
+function wakeWords(input){return input.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[];}
+function applyWakeDemo(state,input,name,now=Date.now()){
+ const words=wakeWords(input),normalized=words.join(' '),assistant=wakeWords(name).join(' ');
+ if(state.name!==assistant){state.name=assistant;state.until=0;}
+ if(!assistant||!normalized||input.length>160)return {event:'ignore',text:''};
+ if(now<state.until){
+  if(['סיים שיחה','סיום שיחה','להתראות'].includes(normalized)){state.until=0;return {event:'end',text:''};}
+  state.until=now+25000;
+  if(['עצור','תעצור','שקט','רגע'].includes(normalized))return {event:'interrupt',text:''};
+  return {event:'turn',text:input.trim()};
+ }
+ const phrases=['היי '+assistant,'הי '+assistant,'שלום '+assistant,assistant].sort((a,b)=>b.length-a.length);
+ const match=phrases.find(p=>normalized===p||normalized.startsWith(p+' '));
+ if(!match)return {event:'ignore',text:''};
+ state.until=now+25000;
+ const tokens=[...input.matchAll(/[\p{L}\p{N}_]+/gu)],last=tokens[match.split(' ').length-1];
+ return {event:'wake',text:input.slice(last.index+last[0].length).replace(/^[\s,.:;!?־-]+/,'')};
+}
+let wakeDemo={name:'',until:0},wakeDemoTimeout=null;
+function renderWakeDemo(){ $('wakeDemoStatus').textContent=Date.now()<wakeDemo.until?'שיחה פעילה (הדגמה)':'ממתין למילת התעוררות';}
+function resetWakeDemo(){wakeDemo={name:'',until:0};clearTimeout(wakeDemoTimeout);wakeDemoTimeout=null;$('wakeDemoReply').textContent='';$('wakeDemoInput').value='';renderWakeDemo();}
+$('wakeDemoSend').onclick=()=>{
+ const r=applyWakeDemo(wakeDemo,$('wakeDemoInput').value,$('name').value||'אטלס');
+ const labels={ignore:'לא הופעלה שיחה — המשפט לא נשלח לשום מקום.',wake:'זוהתה מילת ההתעוררות.',turn:'זוהתה פקודת המשך.',end:'השיחה הסתיימה.',interrupt:'זוהתה בקשת עצירה.'};
+ $('wakeDemoReply').textContent=labels[r.event]+(r.text?' '+r.text:'');
+ $('wakeDemoInput').value='';renderWakeDemo();clearTimeout(wakeDemoTimeout);
+ if(wakeDemo.until>Date.now())wakeDemoTimeout=setTimeout(renderWakeDemo,Math.max(1,wakeDemo.until-Date.now()+10));
+};
+$('wakeDemoInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('wakeDemoSend').click();}});
+$('wakeDemoReset').onclick=resetWakeDemo;
+$('name').addEventListener('input',resetWakeDemo);
+window.addEventListener('pagehide',resetWakeDemo);
