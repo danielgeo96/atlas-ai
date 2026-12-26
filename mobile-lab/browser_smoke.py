@@ -21,6 +21,16 @@ try:
               if(m.clientContent)window.seedHistory=m.clientContent;if(m.toolResponse){window.toolResponse=m.toolResponse;document.body.dataset.toolResponse=m.toolResponse.functionResponses[0].response.result;}if(m.realtimeInput?.text){window.nativeQuestions.push(m.realtimeInput.text);this.onmessage?.({data:JSON.stringify({serverContent:{outputTranscription:{text:'שלום'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAE='}}]}}})});}}
             close(){this.readyState=3}};""")
         page.goto(f"http://127.0.0.1:{server.server_port}/mobile-lab/")
+        page.locator("#homeDemoCommand").fill("תדליק את התאורה בסלון")
+        page.locator("#homeDemoSend").click()
+        expect(page.locator("#homeDemoLiving")).to_have_text("דולק")
+        page.locator("#homeDemoCommand").fill("תדליק את האח החשמלי")
+        page.locator("#homeDemoSend").click()
+        expect(page.locator("#homeDemoHeater")).to_have_text("כבוי")
+        assert "אישור" in page.locator("#homeDemoReply").inner_text()
+        assert page.evaluate("window.fallbackCalls")==0
+        page.locator("#homeDemoReset").click()
+        expect(page.locator("#homeDemoLiving")).to_have_text("כבוי")
         page.locator("#personalCommand").fill("תוסיף חלב לרשימת הקניות")
         page.locator("#personalSend").click()
         page.locator("#personalItems").get_by_text("חלב",exact=True).wait_for()
