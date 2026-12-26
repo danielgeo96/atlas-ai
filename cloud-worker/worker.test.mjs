@@ -124,3 +124,33 @@ test("ambiguous or unknown city prompts clarification without forecasting",async
   const r=await (await h(f.req("/v1/weather",{day:"today",city:"Springfield"}),f.env)).json();
   assert.equal(r.model,"local");assert.match(r.text,/לא הצלחתי לזהות/);assert.equal(calls,1);
 });
+function pcmWav(seconds=1){
+  const size=seconds*32000,out=new Uint8Array(44+size),v=new DataView(out.buffer);
+  const tag=(offset,s)=>out.set(new TextEncoder().encode(s),offset);
+  tag(0,"RIFF");v.setUint32(4,size+36,true);tag(8,"WAVE");tag(12,"fmt ");v.setUint32(16,16,true);
+  v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,"data");v.setUint32(40,size,true);return out;
+}
+function sttRequest(bytes,auth=token,mime="audio/wav"){
+ return new Request("https://atlas.test/v1/transcribe",{method:"POST",headers:{Authorization:"Bearer "+auth,Origin:origin,"Content-Type":mime},body:bytes});
+}
+test("authenticated speech recognition enforces PCM and free-only configuration, separate quota",async()=>{
+ const f=fixture();let calls=0;
+ const h=createHandler(async(url,o)=>{calls++;assert.equal(url,"https://api.groq.com/openai/v1/audio/transcriptions");assert.equal(o.body.get("model"),"whisper-large-v3-turbo");assert.equal(o.body.get("language"),"he");assert.equal(o.body.get("file").size,32044);assert.equal(o.headers.Authorization,"Bearer fake-groq");return Response.json({text:"שלום אטלס"});},f.clock);
+ assert.equal((await h(sttRequest(pcmWav(),"bad"),f.env)).status,401);
+ assert.equal((await h(sttRequest(pcmWav(),token,"audio/mp4"),f.env)).status,400);
+ assert.equal((await h(sttRequest(pcmWav(13)),f.env)).status,400);
+ const broken=pcmWav();broken[24]=0;broken[25]=0;assert.equal((await h(sttRequest(broken),f.env)).status,400);
+ delete f.env.GROQ_FREE_ONLY_CONFIRMED;assert.equal((await h(sttRequest(pcmWav()),f.env)).status,503);f.env.GROQ_FREE_ONLY_CONFIRMED="yes";
+ assert.equal(calls,0);
+ for(let i=0;i<20;i++){const r=await h(sttRequest(pcmWav()),f.env);assert.equal(r.status,200);assert.equal((await r.json()).text,"שלום אטלס");}
+ assert.equal((await h(sttRequest(pcmWav()),f.env)).status,429);assert.equal(calls,20);
+ const status=await (await h(f.req("/v1/fallback/status"),f.env)).json();
+ assert.equal(status.voice.attempts,20);assert(status.providers.every(x=>x.attempts===0));
+ f.advance(86400000);assert.equal((await h(sttRequest(pcmWav()),f.env)).status,200);
+});
+test("speech quota cooldown on upstream failure; no raw error or automatic resubmission",async()=>{
+ const f=fixture();let calls=0;
+ const h=createHandler(async()=>{calls++;return new Response("private upstream detail",{status:429,headers:{"Retry-After":"90"}})},f.clock);
+ const r=await h(sttRequest(pcmWav()),f.env);assert.equal(r.status,503);assert(!((await r.text()).includes("private")));
+ assert.equal((await h(sttRequest(pcmWav()),f.env)).status,429);assert.equal(calls,1);
+});
