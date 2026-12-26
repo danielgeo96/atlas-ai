@@ -1,10 +1,11 @@
 """Private, durable household state. One household administrator in this release."""
 from contextlib import contextmanager, closing
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import sqlite3
 import uuid
 import unicodedata
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 def now():
@@ -31,6 +32,8 @@ class State:
             """)
             cols={r[1] for r in c.execute("PRAGMA table_info(reminders)")}
             if "repeat_days" not in cols: c.execute("ALTER TABLE reminders ADD COLUMN repeat_days INTEGER NOT NULL DEFAULT 0")
+            if "repeat_zone" not in cols: c.execute("ALTER TABLE reminders ADD COLUMN repeat_zone TEXT NOT NULL DEFAULT 'UTC'")
+            if "kind" not in cols: c.execute("ALTER TABLE reminders ADD COLUMN kind TEXT NOT NULL DEFAULT 'reminder'")
 
     @contextmanager
     def db(self):
@@ -112,15 +115,16 @@ class State:
     def reminders(self):
         return self.rows("SELECT * FROM reminders ORDER BY due")
 
-    def add_reminder(self,text,due,repeat_days=0):
+    def add_reminder(self,text,due,repeat_days=0,kind="reminder",repeat_zone="UTC"):
         text=text.strip()
         if not text or len(text)>500: raise ValueError("Invalid reminder")
         stamp=utc(due)
         if due<=now(): raise ValueError("Reminder must be in the future")
-        if repeat_days not in (0,1,7): raise ValueError("Unsupported recurrence")
+        if repeat_days not in (0,1,7) or kind not in ("reminder","timer") or (kind=="timer" and repeat_days): raise ValueError("Unsupported recurrence")
+        ZoneInfo(repeat_zone)
         ident=uuid.uuid4().hex
-        self.execute("INSERT INTO reminders(id,text,due,repeat_days) VALUES(?,?,?,?)",(ident,text,stamp,repeat_days))
-        return {"id":ident,"text":text,"due":stamp,"ack":0,"repeat_days":repeat_days}
+        self.execute("INSERT INTO reminders(id,text,due,repeat_days,kind,repeat_zone) VALUES(?,?,?,?,?,?)",(ident,text,stamp,repeat_days,kind,repeat_zone))
+        return {"id":ident,"text":text,"due":stamp,"ack":0,"repeat_days":repeat_days,"kind":kind,"repeat_zone":repeat_zone}
 
     def due(self, at=None):
         return self.rows("SELECT * FROM reminders WHERE ack=0 AND due<=? ORDER BY due",(utc(at or now()),))
@@ -129,14 +133,12 @@ class State:
         from datetime import timedelta
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
-            row=c.execute("SELECT due,repeat_days FROM reminders WHERE id=? AND ack=0",(ident,)).fetchone()
+            row=c.execute("SELECT due,repeat_days,repeat_zone FROM reminders WHERE id=? AND ack=0",(ident,)).fetchone()
             if row is None: return False
             if row["repeat_days"]:
                 due=datetime.fromisoformat(row["due"])
                 if due>now(): return False
-                step=timedelta(days=row["repeat_days"])
-                elapsed=now()-due
-                due+=step*(elapsed//step+1)
+                due=next_recurrence(due, row["repeat_days"], row["repeat_zone"], now())
                 c.execute("UPDATE reminders SET due=? WHERE id=?",(utc(due),ident))
             else:
                 c.execute("UPDATE reminders SET ack=1 WHERE id=?",(ident,))
@@ -151,3 +153,22 @@ class State:
 
     def set_setting(self,key,value):
         self.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
+
+
+def next_recurrence(due,days,zone,after):
+    """Keep wall time in the configured zone. Skip nonexistent DST times.
+    For ambiguous times, use the first occurrence only."""
+    z=ZoneInfo(zone)
+    local=due.astimezone(z)
+    wall=local.replace(tzinfo=None)
+    after_local=after.astimezone(z).replace(tzinfo=None)
+    elapsed=max(0,(after_local.date()-wall.date()).days)
+    step=timedelta(days=days)
+    candidate=wall+step*max(1,elapsed//days)
+    for _ in range(5):
+        tentative=candidate.replace(tzinfo=z,fold=0)
+        instant=tentative.astimezone(timezone.utc)
+        if instant.astimezone(z).replace(tzinfo=None)==candidate and instant>after:
+            return instant
+        candidate+=step
+    raise ValueError("Could not calculate recurrence")
