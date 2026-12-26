@@ -1,0 +1,1 @@
+{"config":{"step":{"user":{"title":"Connect Atlas","description":"Use a restricted shared speaker profile, not your personal token.","data":{"url":"Atlas URL","token":"Restricted profile token","allow_http":"Allow unencrypted HTTP on trusted local network"}}},"error":{"cannot_connect":"Could not connect or profile is not restricted"}}}
