@@ -1,0 +1,62 @@
+name: Atlas bounded provider live check
+on:
+  push:
+    branches: [atlas-provider-live-check]
+    paths: ['.github/workflows/atlas-provider-live-check.yml']
+permissions:
+  contents: read
+jobs:
+  one_request_each:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: One request per confirmed free-only provider
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ATLAS_ACCESS_TOKEN: ${{ secrets.ATLAS_ACCESS_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          let ok=true;
+          const providers=[
+            ['Groq','https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-120b',process.env.GROQ_API_KEY],
+            ['OpenRouter','https://openrouter.ai/api/v1/chat/completions','google/gemma-4-26b-a4b-it:free',process.env.OPENROUTER_API_KEY]
+          ];
+          for(const [name,url,model,key] of providers){
+            if(!key){console.log(name+' missing secret');ok=false;continue;}
+            try {
+              const start=Date.now();
+              const body={model,messages:[{role:'user',content:'ענה בקצרה בעברית: כמה זה 17 כפול 24? כתוב את התוצאה בספרות.'}],max_tokens:400};
+              if(name==='OpenRouter')body.provider={allow_fallbacks:false};
+              const r=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+              if(!r.ok){console.log(name+' HTTP '+r.status);ok=false;continue;}
+              const value=(await r.json())?.choices?.[0]?.message?.content;
+              const good=typeof value==='string'&&/[א-ת]/.test(value)&&/408/.test(value);
+              console.log(name+' HTTP '+r.status+' Hebrew arithmetic '+(good?'PASS':'FAIL')+' latency_ms '+(Date.now()-start));ok&&=good;
+            } catch { console.log(name+' connection/response failure');ok=false; }
+          }
+          const worker='https://atlas-token-serivce.daniel96geo.workers.dev/';
+          try{
+            const health=await fetch(worker,{signal:AbortSignal.timeout(10000),redirect:'error'});
+            const denied=await fetch(worker+'v1/fallback/status',{signal:AbortSignal.timeout(10000),redirect:'error'});
+            console.log('Worker health HTTP '+health.status+'; unauthenticated status HTTP '+denied.status);
+            ok&&=health.status===200&&denied.status===401;
+            if(process.env.ATLAS_ACCESS_TOKEN){
+              const headers={Authorization:'Bearer '+process.env.ATLAS_ACCESS_TOKEN,'Content-Type':'application/json'};
+              const status=await fetch(worker+'v1/fallback/status',{headers,signal:AbortSignal.timeout(10000),redirect:'error'});
+              const config=status.ok?await status.json():{};
+              console.log('Worker authenticated status HTTP '+status.status+'; enabled '+Boolean(config.enabled));
+              ok&&=status.ok&&config.enabled===true;
+              if(status.ok&&config.enabled){
+                const r=await fetch(worker+'v1/fallback',{method:'POST',headers,body:JSON.stringify({text:'כמה זה 17 כפול 24? ענה בעברית ובספרות.'}),signal:AbortSignal.timeout(25000),redirect:'error'});
+                const value=r.ok?await r.json():{};
+                const passed=r.ok&&['groq','openrouter'].includes(value.provider)&&typeof value.text==='string'&&/408/.test(value.text);
+                console.log('Worker fallback HTTP '+r.status+'; response '+(passed?'PASS':'FAIL'));ok&&=passed;
+              }
+            }else console.log('Worker authenticated test skipped: no GitHub access token secret. Owner can test from lab.');
+          }catch{console.log('Worker connection failure');ok=false;}
+          if(!ok)process.exitCode=1;
+          JS
