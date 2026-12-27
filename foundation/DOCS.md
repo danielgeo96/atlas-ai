@@ -4,7 +4,7 @@ This app is intended to run on a single existing Home Assistant OS host.
 It does not run a large language model locally and does not replace Home Assistant.
 The Raspberry Pi model and available resources still need a real device test.
 
-## Private quick installation (0.4.2)
+## Private quick installation (0.4.3)
 
 For an existing Atlas cloud account, the private setup password is enough to
 import the prepared household facts and reuse the configured Gemini Live and
@@ -19,7 +19,7 @@ Atlas token. Keep the two credentials out of GitHub and logs.
    Test the named household, city weather, timers, and spoken question. The
    imported private profile stays in local SQLite; cloud model calls continue
    to use the existing gateway and its configured limits.
-4. Connect the real HA devices, Google Calendar, and Music Assistant (only
+4. Connect the real HA devices, Apple Calendar (iCloud), and Spotify via Music Assistant (only
    the intended calendar and player). Follow the safe integration steps below.
    No live calendar or playback is claimed until it has been tested.
 
@@ -173,26 +173,71 @@ automatically fed into a model. The search term goes to the configured service.
 This does not require a paid AI subscription, but the search instance itself
 must be available and its upstream usage policies respected.
 
-## Google Calendar (optional, owner only, disabled)
+## Apple Calendar (iCloud / CalDAV; owner only, disabled until connected)
 
-Use the official Home Assistant Google Calendar integration to authorize the
-selected account and identify exactly one approved `calendar.*` entity:
-https://www.home-assistant.io/integrations/google/
-Set `calendar_entity` in Atlas while HA is connected, but leave
-`calendar_writes_confirmed: false` initially. Atlas requests the agenda from HA
-only on explicit owner request. A shared-profile token cannot use this endpoint.
-Try "מה יש לי ביומן היום" or the Today/Tomorrow buttons. The title and time
-are displayed locally; descriptions, locations and attendee data are not used.
+1. Verify the desired iPhone calendar is stored in iCloud (not solely on the
+   phone). For a shared family calendar, accept the share under the intended
+   Apple Account and check its edit permissions.
+2. In https://account.apple.com → Sign-In and Security → App-Specific Passwords,
+   generate a dedicated password (two-factor authentication required).
+   Enter it only in Home Assistant, not in GitHub or Atlas.
+3. In HA Settings → Devices & services → Add integration → CalDAV, enter
+   `https://caldav.icloud.com/`, the Apple Account email and that app password.
+   Keep TLS certificate verification enabled.
+   Official documentation: https://www.home-assistant.io/integrations/caldav/
+4. Select exactly one authorized `calendar.*` entity in Atlas
+   (`calendar_entity`), initially with `calendar_writes_confirmed: false`.
+   Confirm Today, Tomorrow, and the remaining days of this week. Atlas reads
+   event titles and times only on explicit owner request.
+5. After verifying read access, enable `calendar_writes_confirmed` for the
+   chosen editable calendar. Test one disposable event. Atlas uses the standard
+   `calendar.create_event` action; other writable HA calendar integrations
+   remain compatible. Voice and dashboard creation require a one-use
+   confirmation; no event is automatically retried after uncertain submission.
 
-Only after read-only acceptance, separately authorize HA read-write access and
-enable `calendar_writes_confirmed`. Create a timed event through the dashboard
-with explicit title and start/end. A one-time two-minute confirmation presents
-the event before submission. Voice creation does not submit a write.
-There are no invitations, edits or deletions in this candidate.
-A successful HA service request is reported as submitted, not verified in
-Google Calendar; check the real calendar before retrying an uncertain result.
-No Google credentials are stored in Atlas. Live OAuth, real calendar data and
-service execution have not been tested; the API was tested with mocked HA.
+Examples: "מה יש לי מחר ביומן", "מה יש לנו השבוע ביומן המשפחתי",
+"מה יש לי ביומן ביום חמישי", "תבדוק אם אני פנוי ביום חמישי",
+"תקבע לי תור לספר ביום ראשון בשעה 16:00", then "אשר אירוע".
+A named weekday means its next occurrence, not today. Atlas reads the
+configured calendar only, not every calendar; no events is not proof of
+availability elsewhere. A time without a clear 24-hour hour/minute is not
+accepted for voice writes. Voice events default to one hour and disclose the
+date/time and duration before confirmation. There are no invites, edits,
+deletions or automatic recurring Apple events.
+No Apple credentials or calendar tokens are stored in Atlas or the cloud
+gateway. Actual iCloud sync has not yet been tested.
+
+## Spotify and HomePod (Music Assistant)
+
+1. Install the Music Assistant server on Home Assistant and add the Music
+   Assistant integration. In Music Assistant add Spotify as a music provider.
+   Follow its account pairing/API-key setup, using your existing Spotify Premium
+   subscription; free Spotify accounts are unsupported by this provider.
+   https://www.music-assistant.io/music-providers/spotify/
+2. Enable AirPlay player support if not already present, and verify that the
+   intended HomePod appears as a Music Assistant player.
+   https://www.music-assistant.io/player-support/airplay/
+3. Set Atlas `music_player` to that player's actual Music Assistant
+   `media_player.*` entity, not an arbitrary media player. Keep HA and MA
+   credentials local. For the simplest setup connect Spotify as the only
+   music provider; Atlas can dispatch by media name without extra fields.
+4. If multiple music providers are present and strict Spotify-only results are
+   desired, optionally set `music_entry_id` to the MA integration config entry
+   ID (select the instance in the HA Search Music Assistant action and view
+   YAML). Atlas searches the authorized MA instance and accepts only a matching
+   Spotify URI, refusing other providers. A library-only URI may not be
+   identifiable as Spotify; the strict mode refuses it instead of guessing.
+5. Test artist, track and playlist playback, pause/resume, next/previous,
+   volume and stop. Submitted service requests are not proof of audible
+   playback. The music sleep timer runs locally only while Atlas is running;
+   it can be canceled and is not restored after an app restart.
+
+Examples: "תשמיע לי שירים של [artist]", "תנגן שיר [title] בספוטיפיי",
+"תפעיל את הפלייליסט [name]", "תעביר לשיר הבא", "שים ווליום ל-30 אחוז",
+"תעצור את המוזיקה בעוד חצי שעה", "בטל טיימר מוזיקה".
+No Spotify keys are needed in Atlas. No protected audio is downloaded or
+stored by Atlas. Actual subscription, Spotify pairing and HomePod playback
+remain owner-side checks.
 
 ## Diagnostics, installation and test readiness
 

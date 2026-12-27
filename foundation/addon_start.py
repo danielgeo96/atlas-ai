@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 UID=10001
 PRIORITY=("gemini","groq","openrouter","cloudflare")
 TEXT={
-    "atlas_token":"ATLAS_TOKEN","setup_token":"ATLAS_SETUP_TOKEN","music_player":"ATLAS_MUSIC_PLAYER","assistant_name":"ATLAS_ASSISTANT_NAME","timezone":"ATLAS_TIMEZONE",
+    "atlas_token":"ATLAS_TOKEN","setup_token":"ATLAS_SETUP_TOKEN","music_player":"ATLAS_MUSIC_PLAYER","music_entry_id":"ATLAS_MUSIC_ENTRY_ID","assistant_name":"ATLAS_ASSISTANT_NAME","timezone":"ATLAS_TIMEZONE",
     "gemini_api_key":"GEMINI_API_KEY","groq_api_key":"GROQ_API_KEY","openrouter_api_key":"OPENROUTER_API_KEY",
     "cloudflare_api_key":"CLOUDFLARE_API_KEY","cloudflare_account_id":"CLOUDFLARE_ACCOUNT_ID",
     "azure_speech_key":"AZURE_SPEECH_KEY","azure_speech_region":"AZURE_SPEECH_REGION",

@@ -1,5 +1,5 @@
-"""Opt-in Google Calendar access through an explicitly approved HA calendar entity.
-No Google credentials in Atlas, no provider prompts, no automatic writes/retries.
+"""Opt-in Apple iCloud (CalDAV) or other approved HA calendar entity.
+No calendar account credentials in Atlas, no provider prompts, no automatic writes/retries.
 """
 from datetime import datetime, timedelta, timezone, time
 from threading import Lock
@@ -13,6 +13,19 @@ from .personal import clock_time
 
 
 class CalendarError(Exception): pass
+
+
+WEEKDAYS={"ראשון":6,"שני":0,"שלישי":1,"רביעי":2,"חמישי":3,"שישי":4,"שבת":5}
+DAY_PATTERN=r"(?:היום|מחר|(?:(?:ב)?יום )?(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת))"
+
+
+def day_date(value,base):
+    if value=="today" or value=="היום":return base
+    if value=="tomorrow" or value=="מחר":return base+timedelta(days=1)
+    if value.startswith("ביום "):value=value[5:]
+    elif value.startswith("יום "):value=value[4:]
+    if value in WEEKDAYS:return base+timedelta(days=(WEEKDAYS[value]-base.weekday())%7 or 7)
+    raise ValueError("Invalid day")
 
 
 class Calendar:
@@ -31,10 +44,13 @@ class Calendar:
 
     def agenda(self,day="today",now=None):
         if not self.enabled:raise CalendarError("Calendar not configured")
-        if day not in ("today","tomorrow"):raise ValueError("Invalid day")
-        date=(now or datetime.now(self.zone)).astimezone(self.zone).date()+timedelta(days=day=="tomorrow")
+        base=(now or datetime.now(self.zone)).astimezone(self.zone).date()
+        if day=="week":
+            date=base;days=7-(base.weekday()+1)%7
+        else:
+            date=day_date(day,base);days=1
         start=datetime.combine(date,time.min,tzinfo=self.zone)
-        end=datetime.combine(date+timedelta(days=1),time.min,tzinfo=self.zone)
+        end=datetime.combine(date+timedelta(days=days),time.min,tzinfo=self.zone)
         try:
             result=self.home.request("POST","/api/services/calendar/get_events?return_response",
                 json={"entity_id":self.entity,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()})
@@ -78,25 +94,26 @@ class Calendar:
             if not item or item[0]!=actor or item[2]<=self.clock():raise CalendarError("Invalid confirmation")
             self.pending.pop(key)
         # Do not retry writes after a timeout, because the upstream may have created it.
-        try:self.home.request("POST","/api/services/google/create_event",json=item[1])
+        try:self.home.request("POST","/api/services/calendar/create_event",json=item[1])
         except HomeError:raise CalendarError("Calendar request outcome unknown; verify before retrying") from None
         return {"status":"submitted"}
 
     def intent(self,text,admin,actor=""):
         q=" ".join(text.strip().rstrip("?!.,").split())
-        dates={"מה יש לי ביומן היום":"today","מה יש ביומן היום":"today","מה יש לי היום ביומן":"today",
-               "מה יש לי ביומן מחר":"tomorrow","מה יש ביומן מחר":"tomorrow","מה יש לי מחר ביומן":"tomorrow"}
-        if q in dates:
+        date_query=re.fullmatch(r"(?:מה יש(?: לי| לנו)? (?:ביומן(?: המשפחתי)? (היום|מחר|השבוע|"+DAY_PATTERN+r")|(היום|מחר|השבוע|"+DAY_PATTERN+r") ביומן(?: המשפחתי)?)|(?:תבדוק אם|האם) אני פנוי ("+DAY_PATTERN+r"))",q)
+        if date_query:
             if not admin or not self.enabled:return "הגישה ליומן אינה מוגדרת לפרופיל הזה."
-            try:result=self.agenda(dates[q])
-            except CalendarError:return "לא הצלחתי לקרוא את היומן כרגע."
+            day=next(v for v in date_query.groups() if v is not None)
+            try:result=self.agenda("week" if day=="השבוע" else day)
+            except (CalendarError,ValueError):return "לא הצלחתי לקרוא את היומן כרגע."
             events=result["events"]
-            if not events:return "לא נמצאו אירועים ביומן המוגדר ליום הזה."
+            if not events:return "לא נמצאו אירועים ביומן המוגדר בטווח הזה."
             entries=[]
             for e in events[:8]:
-                stamp="כל היום" if len(e["start"])==10 else datetime.fromisoformat(e["start"]).strftime("%H:%M")
+                if len(e["start"])==10:stamp=datetime.fromisoformat(e["start"]).strftime("%d.%m")+" כל היום"
+                else:stamp=datetime.fromisoformat(e["start"]).strftime("%d.%m %H:%M")
                 entries.append(stamp+" — "+e["title"])
-            return "ביומן: "+"; ".join(entries)+(". קיימים אירועים נוספים." if len(events)>8 or result["truncated"] else ".")
+            return "ביומן המוגדר: "+"; ".join(entries)+(". קיימים אירועים נוספים." if len(events)>8 or result["truncated"] else ".")
         if q in ("אשר אירוע","אשר את האירוע","תאשר את האירוע","בטל אירוע","בטל את האירוע"):
             if not admin or not actor:return "לא ניתן לאשר אירוע בשיחה הזו."
             with self.lock:
@@ -109,20 +126,29 @@ class Calendar:
             try:self.confirm(key,actor)
             except CalendarError:return "לא ניתן לוודא שהאירוע נוצר. בדוק ביומן לפני ניסיון נוסף."
             return "שלחתי בקשה להוספת האירוע ליומן."
-        m=re.fullmatch(r"(?:תוסיף|הוסף|תקבע|קבע) (?:לי )?(?:ליומן|אירוע|פגישה) (היום|מחר) ב(?:שעה )?[- ]?(\d{1,2}):(\d{2}) (.+)",q)
+        # Support either title-first or date-first with an unambiguous 24h time.
+        prefix=r"(?:תוסיף|הוסף|תקבע|קבע|תיצור|צור) (?:לי )?"
+        time_pattern=r" ב(?:שעה )?[- ]?(\d{1,2}):(\d{2})"
+        m=re.fullmatch(prefix+r"(?:ליומן|אירוע|פגישה) ("+DAY_PATTERN+r")"+time_pattern+r" (.+)",q)
+        if m:
+            day,hour,minute,title=m.groups()
+        else:
+            m=re.fullmatch(prefix+r"((?:ליומן|אירוע|פגישה|תור) .+?) ("+DAY_PATTERN+r")"+time_pattern,q)
+            if m:
+                title,day,hour,minute=m.groups()
+                title=re.sub(r"^(?:ליומן|אירוע) ","",title)
         if m:
             if not admin or not self.writes or not actor:return "יצירה קולית עדיין לא מחוברת ליומן הזה."
-            d=datetime.now(self.zone).date()+timedelta(days=m[1]=="מחר")
-            start=clock_time(d,int(m[2]),int(m[3]),self.zone)
+            d=day_date(day,datetime.now(self.zone).date())
+            start=clock_time(d,int(hour),int(minute),self.zone)
             if not start:return "ציין שעה תקינה וחד משמעית."
             try:
-                # A session has at most one pending voice event.
                 with self.lock:
                     for k,v in list(self.pending.items()):
                         if v[0]==actor:self.pending.pop(k,None)
-                self.prepare(m[4],start,start+timedelta(hours=1),actor)
+                self.prepare(title,start,start+timedelta(hours=1),actor)
             except (CalendarError,ValueError):return "לא הוכן אירוע. בדוק שהמועד בעתיד."
-            return f"הכנתי אירוע: {m[4]}, {m[1]} בשעה {start:%H:%M}, למשך שעה. אמור אשר אירוע כדי להוסיף ליומן, או בטל אירוע."
-        if re.match(r"^(?:תוסיף|הוסף|תקבע|קבע|תיצור|צור|תמחק|מחק) (?:לי )?(?:אירוע|פגישה|ליומן)(?: |$)",q):
-            return "כדי להוסיף אירוע אמור למשל: תוסיף ליומן מחר ב-15:00 פגישה. לא שיניתי את היומן."
+            return f"הכנתי אירוע: {title}, בתאריך {start:%d.%m.%Y} בשעה {start:%H:%M}, למשך שעה. אמור אשר אירוע כדי להוסיף ליומן, או בטל אירוע."
+        if re.match(prefix+r"(?:(?:ליומן|אירוע|פגישה|תור)(?: |$)|.*\bביומן\b)",q) or re.match(r"^(?:תמחק|מחק) (?:אירוע|פגישה)(?: |$)",q):
+            return "כדי להוסיף אירוע אמור למשל: תוסיף ליומן מחר ב-15:00 פגישה. ציין שעה בפורמט 24 שעות. לא שיניתי את היומן."
         return None

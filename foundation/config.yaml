@@ -1,5 +1,5 @@
 name: Atlas AI
-version: "0.4.2"
+version: "0.4.3"
 slug: atlas_ai
 description: Personal voice assistant, private local state, optional free-only models.
 url: https://github.com/danielgeo96/atlas-ai/tree/atlas-core-foundation/foundation
@@ -21,6 +21,7 @@ options:
   atlas_token: ""
   setup_token: ""
   music_player: ""
+  music_entry_id: ""
   assistant_name: "אטלס"
   timezone: "Asia/Jerusalem"
   providers: ""
@@ -60,6 +61,7 @@ schema:
   atlas_token: password
   setup_token: password?
   music_player: str?
+  music_entry_id: str?
   assistant_name: str
   timezone: str
   providers: str

@@ -125,7 +125,7 @@ class AddonPersonalSpeaker(unittest.TestCase):
             self.assertEqual(len(calls),1)
             self.assertEqual(c.post("/v1/calendar/confirm",headers=guest,json={"confirmation":draft["confirmation"]}).status_code,403)
             self.assertEqual(c.post("/v1/calendar/confirm",headers=self.headers,json={"confirmation":draft["confirmation"]}).json()["status"],"submitted")
-            self.assertEqual(calls[-1][0],"/api/services/google/create_event")
+            self.assertEqual(calls[-1][0],"/api/services/calendar/create_event")
             self.assertEqual(c.post("/v1/calendar/confirm",headers=self.headers,json={"confirmation":draft["confirmation"]}).status_code,422)
             self.assertEqual(len(calls),2)
 

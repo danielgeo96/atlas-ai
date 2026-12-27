@@ -1,3 +1,9 @@
+## 0.4.3 (experimental)
+
+- Apple Calendar via iCloud CalDAV through HA's generic calendar create action; named weekdays, current-week agenda and reviewed voice events.
+- Music Assistant Spotify setup, optional strict authorized Spotify URI search, playback controls, named artists/playlists, volume and cancelable in-process music sleep timer.
+- No new credentials in Atlas; live iCloud sync, Spotify Premium pairing, HomePod playback and physical installation still require owner-side verification.
+
 ## 0.3.0 (experimental)
 
 - Local Hebrew timers, named cancellation, daily/weekly reminders with timezone-aware recurrence.

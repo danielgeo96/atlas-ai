@@ -96,7 +96,9 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     async def lifespan(app):
         notifications.start()
         try: yield
-        finally: notifications.stop()
+        finally:
+            music.close()
+            notifications.stop()
     app=FastAPI(title="Atlas Core Foundation",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 
     @app.middleware("http")
@@ -152,7 +154,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar.enabled and profile.admin,"calendar_writes":calendar.writes and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar.enabled and profile.admin,"music_enabled":bool(music.player and profile.admin and profile.home_access),"calendar_writes":calendar.writes and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
 
     def execute_chat(message, x_atlas_session, profile, emit_audio=None, cancelled=lambda:False):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
@@ -462,4 +464,4 @@ def create_app():
     if not providers and setup and household:providers=gateway_providers(setup,os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"))
     router=Router(providers,Usage(db)) if providers else demo_router(db)
     home=configured_home(state,os.environ)
-    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER","")),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
+    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER",""),os.environ.get("ATLAS_MUSIC_ENTRY_ID","")),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
