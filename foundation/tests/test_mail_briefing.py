@@ -97,3 +97,17 @@ class NewFeatures(TestCase):
             self.assertEqual(c.get("/v1/memories",headers=headers).status_code,403)
             self.assertEqual(c.get("/v1/status",headers={"Authorization":"Bearer "+self.token}).status_code,403)
         with self.assertRaises(ValueError):Profiles(self.state,self.token,[{"id":"shared","label":"Shared","token":"z"*40,"calendar_entity":"calendar.secret"}])
+    def test_translation_transcription_uses_auto_only_in_session(self):
+        voice=Mock(stt_enabled=True,tts_enabled=False,gateway_pcm=False)
+        voice.transcribe.return_value="Guten Morgen"
+        app=build_app(demo_router(self.path),self.token,state=self.state,home=self.home,voice=voice)
+        with TestClient(app) as c:
+            headers={"Authorization":"Bearer "+self.token,"X-Atlas-Session":"shared-session-1234"}
+            c.post("/v1/voice/transcribe",headers={**headers,"Content-Type":"audio/wav"},content=b"test")
+            voice.transcribe.assert_called_with(b"test","audio/wav")
+            c.post("/v1/chat",headers=headers,json={"text":"הפעל מצב תרגום בין עברית לגרמנית"})
+            c.post("/v1/voice/transcribe",headers={**headers,"Content-Type":"audio/wav"},content=b"test")
+            voice.transcribe.assert_called_with(b"test","audio/wav",multilingual=True)
+            c.post("/v1/chat",headers=headers,json={"text":"בטל מצב תרגום"})
+            c.post("/v1/voice/transcribe",headers={**headers,"Content-Type":"audio/wav"},content=b"test")
+            voice.transcribe.assert_called_with(b"test","audio/wav")

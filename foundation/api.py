@@ -487,7 +487,9 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         except HomeError: raise HTTPException(422,"Confirmation rejected or unverified") from None
 
     @app.post('/v1/voice/transcribe',dependencies=protected)
-    async def transcribe(request:Request):
+    async def transcribe(request:Request,profile:Profile=Depends(authorize),x_atlas_session:str=Header(default="")):
+        if not context.validate(x_atlas_session):raise HTTPException(422,"Invalid conversation session")
+        session=profile.id+":"+x_atlas_session if x_atlas_session else ""
         # Stream to a bounded in-memory buffer; never save recordings.
         from starlette.concurrency import run_in_threadpool
         raw=bytearray()
@@ -495,7 +497,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             raw.extend(part)
             if len(raw)>2_000_000: raise HTTPException(413,"Audio too large")
         try:
-            return {"text":await run_in_threadpool(voice.transcribe,bytes(raw),request.headers.get("content-type",""))}
+            return {"text":await run_in_threadpool(voice.transcribe,bytes(raw),request.headers.get("content-type",""),**({"multilingual":True} if translation.listening_multilingual(session) else {}))}
         except ValueError: raise HTTPException(422,"Invalid audio") from None
         except Unavailable: raise HTTPException(503,"Speech recognition unavailable") from None
 

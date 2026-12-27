@@ -1,5 +1,5 @@
 name: Atlas AI
-version: "0.4.7"
+version: "0.4.8"
 slug: atlas_ai
 description: Personal voice assistant, private local state, optional free-only models.
 url: https://github.com/danielgeo96/atlas-ai/tree/atlas-core-foundation/foundation

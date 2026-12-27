@@ -1,3 +1,9 @@
+## 0.4.8 (experimental)
+
+- Translation sessions explicitly request automatic speech language detection; default Hebrew recognition is unchanged. The gateway must acknowledge the mode or the request fails closed.
+- The CI container smoke test also checks that packaged local Hebrew speech produces a valid speaker WAV.
+- Actual two-language microphone recognition, voice quality and latency still require physical tests.
+
 ## 0.4.7 (experimental)
 
 - Separate read-only Gmail/iCloud IMAP header overview and bounded plaintext previews; no SMTP, attachments or model transmission.

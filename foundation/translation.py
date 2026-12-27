@@ -10,6 +10,10 @@ LANGUAGES={"עברית":"Hebrew","אנגלית":"English","גרמנית":"German
 class Translation:
     def __init__(self,clock=monotonic):
         self.clock=clock;self.lock=Lock();self.active={}
+    def listening_multilingual(self,session):
+        with self.lock:
+            mode=self.active.get(session)
+            return bool(mode and mode[2]>self.clock())
     def intent(self,text,session):
         q=" ".join(text.strip().rstrip("?!.,").split())
         if q in ("בטל מצב תרגום","סיים תרגום","תפסיק לתרגם","יציאה ממצב תרגום"):

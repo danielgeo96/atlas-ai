@@ -268,3 +268,10 @@ local and model functions; authorize personal integrations separately; test
 shared Assist and microphone, speaker, private phone notification, provider
 quotas, and reboot/autostart. Do not enable unattended device actions until
 real-device testing succeeds.
+
+
+0.4.8: translation mode requests automatic language detection from the speech
+recognizer only in the authenticated translation session, rather than forcing
+Hebrew. The gateway must support and acknowledge the new language mode. The
+usual Hebrew speech recognition and existing free-only quota stay unchanged.
+Real German/Hebrew code-switching and playback accuracy must be tested on-device.

@@ -30,17 +30,17 @@ class Voice:
                 return r
         except httpx.HTTPError: raise Unavailable("Speech provider unavailable") from None
 
-    def transcribe(self,raw,fmt):
+    def transcribe(self,raw,fmt,multilingual=False):
         formats={"audio/webm":("clip.webm","audio/webm"),"audio/mp4":("clip.m4a","audio/mp4"),"audio/wav":("clip.wav","audio/wav"),"audio/ogg":("clip.ogg","audio/ogg")}
         fmt=fmt.split(";")[0].lower()
         if not self.stt_enabled: raise Unavailable("Speech recognition not configured")
         if fmt not in formats or not 1<=len(raw)<=2_000_000: raise ValueError("Unsupported audio")
         if self.gateway_pcm:
             if fmt!="audio/wav" or not 16044<=len(raw)<=384044:raise ValueError("Gateway needs 0.5–12 seconds PCM WAV")
-            r=self.post("https://atlas-token-serivce.daniel96geo.workers.dev/v1/transcribe",headers={"Authorization":"Bearer "+self.gateway_token,"Content-Type":"audio/wav"},content=raw)
+            r=self.post("https://atlas-token-serivce.daniel96geo.workers.dev/v1/transcribe",headers={"Authorization":"Bearer "+self.gateway_token,"Content-Type":"audio/wav",**({"X-Atlas-Language":"auto"} if multilingual else {})},content=raw)
             try:
                 data=r.json()
-                if data.get("provider")!="groq-stt" or not isinstance(data.get("text"),str) or not data["text"].strip():raise ValueError()
+                if data.get("provider")!="groq-stt" or not isinstance(data.get("text"),str) or not data["text"].strip() or (multilingual and data.get("language_mode")!="auto"):raise ValueError()
                 return data["text"]
             except (ValueError,TypeError,AttributeError):raise Unavailable("No recognized speech") from None
         ticket=self.usage.reserve(Provider("groq-whisper",40,lambda _: ""))
@@ -50,7 +50,7 @@ class Voice:
         start=time.monotonic()
         try:
             name,mime=formats[fmt]
-            r=self.post("https://api.groq.com/openai/v1/audio/transcriptions",headers={"Authorization":"Bearer "+self.env["GROQ_API_KEY"]},data={"model":"whisper-large-v3-turbo","language":"he","response_format":"json"},files={"file":(name,raw,mime)})
+            r=self.post("https://api.groq.com/openai/v1/audio/transcriptions",headers={"Authorization":"Bearer "+self.env["GROQ_API_KEY"]},data={"model":"whisper-large-v3-turbo","response_format":"json",**({} if multilingual else {"language":"he"})},files={"file":(name,raw,mime)})
             text=r.json().get("text")
             if not isinstance(text,str) or not text.strip(): raise Unavailable("No recognized speech")
             status="success"
