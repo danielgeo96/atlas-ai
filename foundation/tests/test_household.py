@@ -45,3 +45,23 @@ class HouseholdTest(unittest.TestCase):
         self.assertIn("שלחתי",c.intent("אשר אירוע",True,"owner:session1"))
         self.assertEqual(home.request.call_count,1)
         self.assertIn("אין אירוע",c.intent("אשר אירוע",True,"owner:session1"))
+
+    def test_gateway_uses_ephemeral_primary_and_backup(self):
+        from foundation.gateway import gateway_providers
+        from foundation.core import Completion
+        def handler(r):
+            self.assertEqual(r.headers["Authorization"],"Bearer private")
+            if r.url.path=="/":return httpx.Response(200,json={"token":"ephemeral"})
+            self.assertEqual(r.url.path,"/v1/fallback")
+            return httpx.Response(200,json={"provider":"groq","model":"test","text":"backup"})
+        native=Mock(return_value=Completion("reply","gemini-4-live"))
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            a,b=gateway_providers("private",client=client,live=native)
+            self.assertEqual(a.complete("hello").text,"reply")
+            self.assertTrue(native.call_args.kwargs["ephemeral"])
+            self.assertEqual(native.call_args.args[2],"ephemeral")
+            self.assertEqual(b.complete("hello").text,"backup")
+    def test_alarm_is_valid_native_wav(self):
+        from foundation.notifications import alarm_wav
+        from foundation.speaker import checked_wav
+        self.assertEqual(len(checked_wav(alarm_wav())),96044)

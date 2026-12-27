@@ -8,11 +8,14 @@ from datetime import datetime, timezone
 
 
 class Voice:
-    def __init__(self,state,usage,env=None,client=None):
+    def __init__(self,state,usage,env=None,client=None,gateway_token=""):
         self.state,self.usage=state,usage
         self.env=os.environ if env is None else env
         self.client=client
         self.stt_enabled=self.env.get("GROQ_FREE_ONLY_CONFIRMED")=="yes" and bool(self.env.get("GROQ_API_KEY"))
+        self.gateway_token=gateway_token
+        self.gateway_pcm=bool(gateway_token and not self.stt_enabled)
+        self.stt_enabled=self.stt_enabled or self.gateway_pcm
         self.tts_enabled=self.env.get("AZURE_F0_CONFIRMED")=="yes" and bool(self.env.get("AZURE_SPEECH_KEY"))
         self.region=self.env.get("AZURE_SPEECH_REGION","")
         if self.tts_enabled and not re.fullmatch(r"[a-z0-9]+",self.region): raise ValueError("Invalid Azure region")
@@ -32,6 +35,14 @@ class Voice:
         fmt=fmt.split(";")[0].lower()
         if not self.stt_enabled: raise Unavailable("Speech recognition not configured")
         if fmt not in formats or not 1<=len(raw)<=2_000_000: raise ValueError("Unsupported audio")
+        if self.gateway_pcm:
+            if fmt!="audio/wav" or not 16044<=len(raw)<=384044:raise ValueError("Gateway needs 0.5–12 seconds PCM WAV")
+            r=self.post("https://atlas-token-serivce.daniel96geo.workers.dev/v1/transcribe",headers={"Authorization":"Bearer "+self.gateway_token,"Content-Type":"audio/wav"},content=raw)
+            try:
+                data=r.json()
+                if data.get("provider")!="groq-stt" or not isinstance(data.get("text"),str) or not data["text"].strip():raise ValueError()
+                return data["text"]
+            except (ValueError,TypeError,AttributeError):raise Unavailable("No recognized speech") from None
         ticket=self.usage.reserve(Provider("groq-whisper",40,lambda _: ""))
         if ticket is None: raise Unavailable("Local speech request cap reached")
         status="failed"

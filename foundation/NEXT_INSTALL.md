@@ -59,7 +59,7 @@ Home Assistant OS, satellite or provider tests. No real deployment has been done
 - The mobile lab wake demo is a transcript-only logic test; a real local wake
   recognizer and microphone must still be evaluated on-device.
 
-### Private household quick setup (0.4.0)
+### Private household quick setup (0.4.1)
 Use the existing Atlas access password as `setup_token` (never commit it). The
 private household preset is retrieved from the existing authenticated Worker,
 stored in the local database, and used for owner-only name answers. The
@@ -68,9 +68,17 @@ profile is not voice-biometric identity verification. An existing valid
 32+ character `atlas_token` still authenticates the local dashboard. If the
 cloud access password is unavailable, the locally cached profile still works.
 
+If no direct model providers are configured, this same setup code reuses the
+existing gateway: Gemini Live first (temporary access token), then the existing
+free-only Groq/OpenRouter routing. Browser speech recognition uses bounded
+16 kHz PCM through the existing gateway; no new model keys are needed.
+Provider limits still apply and real-device validation is required.
+
 Weather uses the preset city by default; explicitly named cities are sent
 alone to the existing weather endpoint. Examples: "מה מזג האוויר מחר בהנובר",
-"מה מזג האוויר היום". Local timers and lists work without a model.
+"מה מזג האוויר היום". Local timers and lists work without a model. An enabled HomePod speaker
+receives a short local alarm sound for newly due owner timers; the persistent
+inbox remains the fallback if playback fails.
 
 For calendar creation, configure the existing Google Calendar integration in
 Home Assistant, the approved `calendar_entity`, and calendar write permission.

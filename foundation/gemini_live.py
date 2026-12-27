@@ -29,9 +29,11 @@ def wav(pcm):
     return output.getvalue()
 
 
-def live_complete(text,model,key,system,connector=connect,*,emit_audio=None,cancelled=lambda:False):
+def live_complete(text,model,key,system,connector=connect,*,emit_audio=None,cancelled=lambda:False,ephemeral=False):
     deadline=time.monotonic()+22
     url="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?"+urlencode({"key":key})
+    if ephemeral:
+        url="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?"+urlencode({"access_token":key})
     audio=bytearray();transcripts=[];usage={}
     def receive(ws):
         while True:
