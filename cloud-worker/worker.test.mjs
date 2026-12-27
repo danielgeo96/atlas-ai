@@ -186,3 +186,12 @@ test("German speech variants resolve only in Germany, including both Hanover spe
  for(const city of ["נורת'היים","הנובר","Hanover","Hannover"]){const r=await (await h(f.req("/v1/weather",{day:"tomorrow",city}),f.env)).json();assert.equal(r.model,"Open-Meteo");assert.match(r.city,/Germany/);}
  assert(calls.filter(u=>u.hostname==="geocoding-api.open-meteo.com").every(u=>u.searchParams.get("countryCode")==="DE"));
 });
+test("private household is authenticated, whitelisted, never cached or sent upstream",async()=>{
+ const f=fixture();f.env.ATLAS_PRIVATE_PROFILE=JSON.stringify({owner:"אורי",partner:"נועה",dog:"רקס",home_city:"חיפה",unrelated:"hidden"});
+ const h=createHandler(()=>{throw Error("unexpected upstream")},f.clock);
+ assert.equal((await h(f.req("/v1/profile",undefined,"bad"),f.env)).status,401);
+ const r=await h(f.req("/v1/profile"),f.env);
+ assert.deepEqual(await r.json(),{owner:"אורי",partner:"נועה",dog:"רקס",home_city:"חיפה"});
+ assert.equal(r.headers.get("Cache-Control"),"no-store");
+ assert.equal((await h(f.req("/v1/profile",{}),f.env)).status,405);
+});

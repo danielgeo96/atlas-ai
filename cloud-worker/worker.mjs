@@ -31,6 +31,15 @@ async function authorized(req,env){
   for(let i=0;i<x.length;i++)diff|=x[i]^y[i];
   return diff===0;
 }
+function privateProfile(env){
+  try {
+    const raw=JSON.parse(env.ATLAS_PRIVATE_PROFILE||"{}"),out={};
+    for(const k of ["owner","partner","dog","home_city"]){
+      if(typeof raw[k]==="string"&&/^\p{L}[\p{L}\p{M} .'-]{0,49}$/u.test(raw[k]))out[k]=raw[k];
+    }
+    return out;
+  }catch{return {};}
+}
 async function boundedJSON(input,max){
   if(!input.body)throw Error("empty");
   const n=input.headers.get("Content-Length");
@@ -256,11 +265,12 @@ export function createHandler(upstream=fetch,clock=Date.now){
     if(request.headers.get("Origin")&&request.headers.get("Origin")!==ORIGIN)return reply({error:"origin_not_allowed"},403);
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
     if(path==="/"&&request.method==="GET")return reply({service:"Atlas AI",status:"online"});
-    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather","/v1/transcribe","/v1/research"].includes(path))return reply({error:"not_found"},404);
-    if((path==="/v1/fallback/status"&&request.method!=="GET")||(path!=="/v1/fallback/status"&&request.method!=="POST"))return reply({error:"method_not_allowed"},405);
+    if(!["/","/v1/fallback","/v1/fallback/status","/v1/weather","/v1/transcribe","/v1/research","/v1/profile"].includes(path))return reply({error:"not_found"},404);
+    if((["/v1/fallback/status","/v1/profile"].includes(path)?request.method!=="GET":request.method!=="POST"))return reply({error:"method_not_allowed"},405);
     if(!env.ATLAS_ACCESS_TOKEN)return reply({error:"Missing configuration"},503);
     if(!await authorized(request,env))return reply({error:"Unauthorized"},401);
     try{
+      if(path==="/v1/profile")return reply(privateProfile(env));
       if(path==="/v1/fallback/status")return await status(env,clock());
       if(path==="/v1/fallback")return await askBackup(request,env,upstream,clock);
       if(path==="/v1/weather")return await weatherRoute(request,env,upstream,clock);
