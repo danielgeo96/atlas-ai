@@ -22,6 +22,8 @@ class Profile:
     music_username:str=""
     music_playlist:str=""
     todo_entity:str=""
+    presence_entity:str=""
+    traffic_entity:str=""
 
 
 class Profiles:
@@ -46,12 +48,15 @@ class Profiles:
             username=option("music_username",r"[\w .@-]{1,80}")
             playlist=option("music_playlist",r"spotify://playlist/[A-Za-z0-9]{1,80}")
             todo=option("todo_entity",r"todo\.[a-z0-9_]+")
+            presence=option("presence_entity",r"person\.[a-z0-9_]+")
+            traffic=option("traffic_entity",r"sensor\.[a-z0-9_]+")
+            if (presence or traffic) and item.get("home_access") is not True:raise ValueError("Personal HA mapping requires home access")
             writes=item.get("calendar_writes") is True
             if (writes and not calendar) or (any((player,entry,username,playlist)) and not all((player,entry,username))):
                 raise ValueError("Incomplete personal integration")
             path=Path(primary.path)
             db=path.with_name(path.stem+"-profile-"+ident+".sqlite3")
-            self.items.append(Profile(ident,label,secret,State(db),False,item.get("home_access") is True,calendar,writes,player,entry,username,playlist,todo))
+            self.items.append(Profile(ident,label,secret,State(db),False,item.get("home_access") is True,calendar,writes,player,entry,username,playlist,todo,presence,traffic))
             ids.add(ident);tokens.add(secret)
         if len(self.items)>9:raise ValueError("Too many profiles")
 

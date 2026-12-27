@@ -146,3 +146,65 @@ restores the warm style, and "מה מצב הבית" checks the connectivity of c
 devices for a home-authorized profile. For truly personalized speech on shared
 hardware, voice identification, account authorization, and privacy tests remain
 required. Do not configure the shared microphone with either personal token.
+
+### Event reminders, light automations, translation and daily information (0.4.6)
+
+Create reminders by observed events, for example:
+
+- `תזכיר לי כשאגיע הביתה, להוציא את הכלב`
+- `תזכיר לי בכל פעם כאשר חיישן הדלת פעיל, לבדוק את הדלת`
+- `תזכיר לי כשלחות בעציץ יורדת מתחת ל-20, להשקות`
+
+Use an exact reviewed HA device label or alias. The words active/inactive refer to
+raw binary sensor on/off; confirm that the sensor's configured meaning is correct.
+The first phrase requires the user's personal HA `person.*` entity. Configure
+the HA Companion location integration and permissions with each member's
+consent. Set owner `presence_entity`; set partner `presence_entity` in their
+private profile mapping. Do **not** put the mapped person entity in the shared
+device allowlist. Only the assigned state is read, never coordinates, and the
+presence state is not sent to the model. Named zones other than home count as away.
+No GPS polling or new location app is required from Atlas itself.
+
+Every new rule requires `אשר כלל` within 60 seconds in the same authenticated
+session. `מה כללי הבית שלי` lists the rule IDs, `מחק כלל [id]` removes a rule,
+or use the dashboard. Reminders are once-only unless explicitly requested with
+`בכל פעם`. Delivery is via the private Atlas reminder inbox, not a guaranteed
+push to iPhone. The local rule engine polls every 30 seconds; first observed
+state and loss/recovery establish a new baseline, so a short change between polls
+or an arrival during downtime can be missed. Repeating rules have a 60-second
+cooldown, and a submitted write with unknown outcome is not automatically retried.
+
+Only the administrator may create automatic light on/off actions after enabling
+`home_automation_confirmed` in addition to the existing HA writes, voice writes
+and exact light allowlist. For example:
+`צור אוטומציה כשאגיע הביתה, תדליק את אור בסלון`, then `אשר כלל`.
+The engine does not create native HA automations; it stores bounded Atlas rules.
+No locks, heaters, cameras, covers, switches or arbitrary device/service targets;
+light-triggered light actions are also disallowed to avoid feedback loops.
+Use the normal HA controls for more complex automations. These rules are not
+a substitute for safety-critical monitoring. Disable the option to stop action
+execution, or delete individual rules in the dashboard.
+
+For travel time, configure a Home Assistant travel-time sensor (e.g. Waze Travel
+Time, no route entered into Atlas). Map the owner's `traffic_entity` and the
+partner's `traffic_entity` in private profiles. Use distinct sensors excluded
+from the shared device list. Atlas displays only a duration with supported unit
+and a timestamp no older than 30 minutes. Example: `מה זמן הנסיעה שלי`.
+The assigned sensor is included in the requested morning briefing when available.
+Actual routes, location permissions, freshness and availability must be verified.
+
+For news, configure the existing trusted SearXNG JSON endpoint. Explicit
+`מה החדשות היום` requests a fixed public query with news category and one-day
+time filter. Search snippets and source links are returned as unverified results;
+the search service may ignore the time filter. Nothing is invented when the
+service cannot answer. `תוסיף חדשות לתדריך הבוקר` enables that public lookup
+per profile. No personal data is included in the query. No hosted paid search
+service is required; the actual SearXNG instance still needs setup.
+
+Translation: `הפעל מצב תרגום בין עברית לגרמנית` opens a five-minute idle,
+bidirectional translation session using the already configured model. English,
+French, Spanish, Italian, Russian and Arabic are also available. All subsequent
+utterances go into the translation-only prompt instead of tool dispatch, no
+personal context or memories are included, and `בטל מצב תרגום` exits. This is
+turn-by-turn translation with interruption support from existing audio pipeline,
+not simultaneous interpreter audio or local offline translation.

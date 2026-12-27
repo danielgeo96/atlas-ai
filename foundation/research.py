@@ -63,14 +63,16 @@ class WebResearch:
             if p.scheme=="http" and not allow_http:raise ValueError("Explicit local HTTP approval required")
     @property
     def enabled(self):return self.url is not None
-    def search(self,query):
+    def search(self,query,news=False):
         from urllib.parse import urlsplit
         query=query.strip()
         if not self.url:return {"text":"חיפוש אינטרנט כללי טרם הוגדר.","sources":[]}
         if not 1<=len(query)<=150:raise ValueError("Invalid search query")
         try:
             with httpx.Client(timeout=10,follow_redirects=False,trust_env=False) as default:
-                r=(self.client or default).get(self.url+"/search",params={"q":query,"format":"json","language":"he","safesearch":1})
+                params={"q":query,"format":"json","language":"he","safesearch":1}
+                if news:params.update(categories="news",time_range="day")
+                r=(self.client or default).get(self.url+"/search",params=params)
                 r.raise_for_status()
                 sources=[]
                 for x in r.json()["results"][:8]:
@@ -80,6 +82,6 @@ class WebResearch:
                     snippet=html.unescape(re.sub(r"<[^>]*>","",x.get("content","")))[:300]
                     sources.append({"title":title,"snippet":snippet,"url":x["url"]})
                     if len(sources)>=3:break
-                return {"text":"אלה תוצאות חיפוש, לא מידע שאומת מול הדפים: "+"; ".join(s["title"]+": "+s["snippet"] for s in sources) if sources else "לא נמצאו תוצאות מתאימות.","sources":sources}
+                return {"text":("תוצאות חדשות מהחיפוש ביממה האחרונה (זמן הפרסום לא אומת): " if news else "אלה תוצאות חיפוש, לא מידע שאומת מול הדפים: ")+"; ".join(s["title"]+": "+s["snippet"] for s in sources) if sources else "לא נמצאו תוצאות מתאימות.","sources":sources}
         except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError):
             return {"text":"חיפוש האינטרנט אינו זמין כרגע.","sources":[]}

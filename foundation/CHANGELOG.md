@@ -1,3 +1,11 @@
+## 0.4.6 (experimental)
+
+- Private, confirmed observed-event reminders (arrival/departure and assigned sensor states), persistent rules with safe baseline on restart, cooldown and deletion.
+- Owner-only explicitly enabled light automations through the existing allowlist; no model-generated actions, arbitrary HA service calls or sensitive device automations.
+- Separate private travel duration entity per profile, time-filtered news search, optional briefing news.
+- Temporary bidirectional translation mode that suppresses tool dispatch, plus dashboard rule management.
+- Mock tests exercise cross-profile isolation, missing/expired confirmation, reconnect, baseline, uncertain action and traffic freshness. Physical HA and SearXNG still require setup.
+
 ## 0.4.5 (experimental)
 
 - Per-profile daily briefing reminder scheduling, shorter-response mode, and authorized device connectivity diagnostics.
