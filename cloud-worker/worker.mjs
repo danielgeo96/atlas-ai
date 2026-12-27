@@ -1,6 +1,6 @@
 // Atlas token service + opt-in backup text API. Never log credentials or prompts.
 const ORIGIN="https://danielgeo96.github.io";
-const headers={"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin"};
+const headers={"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type, X-Atlas-Language","Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin"};
 const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
 const PROVIDERS=Object.freeze([
   {name:"groq",url:"https://api.groq.com/openai/v1/chat/completions",model:"openai/gpt-oss-120b",key:"GROQ_API_KEY",flag:"GROQ_FREE_ONLY_CONFIRMED",limit:30},
@@ -153,6 +153,8 @@ async function boundedAudio(req){
   return out.slice(0,n);
 }
 async function transcribe(req,env,upstream,clock){
+  const language=req.headers.get("X-Atlas-Language")||"he";
+  if(!["he","auto"].includes(language))return reply({error:"invalid_language"},400);
   if(!sttConfigured(env))return reply({error:"stt_not_configured"},503);
   let bytes;try{bytes=await boundedAudio(req);}catch{return reply({error:"invalid_audio"},400);}
   const db=env.ATLAS_QUOTA_DB,now=clock(),lease=crypto.randomUUID();
@@ -160,13 +162,13 @@ async function transcribe(req,env,upstream,clock){
   if(!ticket)return reply({error:"stt_limit"},429);
   let result=null,delay=10000;
   try{
-    const form=new FormData();form.append("model","whisper-large-v3-turbo");form.append("language","he");form.append("response_format","json");form.append("file",new Blob([bytes],{type:"audio/wav"}),"question.wav");
+    const form=new FormData();form.append("model","whisper-large-v3-turbo");if(language==="he")form.append("language","he");form.append("response_format","json");form.append("file",new Blob([bytes],{type:"audio/wav"}),"question.wav");
     const r=await upstream("https://api.groq.com/openai/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+env.GROQ_API_KEY},body:form,redirect:"error",signal:AbortSignal.timeout(12000)});
     if(r.ok){const data=await boundedJSON(r,16000);if(typeof data?.text==="string"&&data.text.trim()&&data.text.trim().length<=500){result=data.text.trim();delay=0;}}
     else{delay=Math.max([429,402].includes(r.status)?60000:10000,retryAfter(r,clock()));await r.body?.cancel().catch(()=>{});}
   }catch{/* No raw audio or provider errors logged. */}
   await db.prepare(FINISH).bind(delay?clock()+delay:0,result?0:1,"groq-stt",lease).run();
-  return result?reply({text:result,provider:"groq-stt"}):reply({error:"stt_unavailable"},503);
+  return result?reply({text:result,provider:"groq-stt",language_mode:language}):reply({error:"stt_unavailable"},503);
 }
 // Explicit encyclopedia search, not unrestricted web access. Only the named query is sent.
 const RESEARCH_LIMIT=20;

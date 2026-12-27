@@ -195,3 +195,12 @@ test("private household is authenticated, whitelisted, never cached or sent upst
  assert.equal(r.headers.get("Cache-Control"),"no-store");
  assert.equal((await h(f.req("/v1/profile",{}),f.env)).status,405);
 });
+
+test("translation speech auto language is explicit and retains quota",async()=>{
+ const f=fixture();let calls=0;
+ const h=createHandler(async(url,o)=>{calls++;assert.equal(o.body.get("language"),null);return Response.json({text:"Guten Morgen"});},f.clock);
+ const req=sttRequest(pcmWav());req.headers.set("X-Atlas-Language","auto");
+ const r=await h(req,f.env);assert.equal(r.status,200);assert.equal((await r.json()).language_mode,"auto");
+ const invalid=sttRequest(pcmWav());invalid.headers.set("X-Atlas-Language","arbitrary");
+ assert.equal((await h(invalid,f.env)).status,400);assert.equal(calls,1);
+});
