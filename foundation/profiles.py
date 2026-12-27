@@ -1,5 +1,5 @@
 """Separate profile credentials and private databases. No self-registration."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import json
 import re
@@ -24,6 +24,10 @@ class Profile:
     todo_entity:str=""
     presence_entity:str=""
     traffic_entity:str=""
+    mail_provider:str=""
+    mail_username:str=""
+    mail_password:str=field(default="",repr=False)
+    mobile_notify:str=""
 
 
 class Profiles:
@@ -51,12 +55,19 @@ class Profiles:
             presence=option("presence_entity",r"person\.[a-z0-9_]+")
             traffic=option("traffic_entity",r"sensor\.[a-z0-9_]+")
             if (presence or traffic) and item.get("home_access") is not True:raise ValueError("Personal HA mapping requires home access")
+            mail_provider=option("mail_provider",r"gmail|icloud")
+            mail_username=option("mail_username",r"[^\s@]{1,100}@[^\s@]{1,150}")
+            mail_password=item.get("mail_password","")
+            if not isinstance(mail_password,str):raise ValueError("Invalid mail password")
+            mobile_notify=option("mobile_notify",r"notify\.mobile_app_[a-z0-9_]+")
+            if ident=="shared" and any((calendar,player,todo,presence,traffic,mail_provider,mail_username,mail_password,mobile_notify)):
+                raise ValueError("Shared profile cannot have personal accounts")
             writes=item.get("calendar_writes") is True
             if (writes and not calendar) or (any((player,entry,username,playlist)) and not all((player,entry,username))):
                 raise ValueError("Incomplete personal integration")
             path=Path(primary.path)
             db=path.with_name(path.stem+"-profile-"+ident+".sqlite3")
-            self.items.append(Profile(ident,label,secret,State(db),False,item.get("home_access") is True,calendar,writes,player,entry,username,playlist,todo,presence,traffic))
+            self.items.append(Profile(ident,label,secret,State(db),False,item.get("home_access") is True,calendar,writes,player,entry,username,playlist,todo,presence,traffic,mail_provider,mail_username,mail_password,mobile_notify))
             ids.add(ident);tokens.add(secret)
         if len(self.items)>9:raise ValueError("Too many profiles")
 
@@ -78,6 +89,18 @@ class Profiles:
                     primary.set_setting("partner_pairing_token",generated)
                 existing["token"]=generated
                 existing.setdefault("label",partner)
+        if household:
+            shared=next((x for x in data if isinstance(x,dict) and x.get("id")=="shared"),None)
+            if shared is None and len(data)<8:
+                shared={"id":"shared","label":"רמקול משותף","home_access":True}
+                data.append(shared)
+            if shared is not None and not shared.get("token"):
+                generated=primary.setting("shared_pairing_token")
+                if not generated:
+                    generated=secrets.token_urlsafe(36)
+                    primary.set_setting("shared_pairing_token",generated)
+                shared["token"]=generated
+                shared.setdefault("label","רמקול משותף")
         return cls(primary,token,data,household.get("owner","מנהל"))
 
     def authenticate(self,authorization):

@@ -26,7 +26,7 @@ class AtlasClient:
             if r.status!=200:raise ValueError("Invalid status")
             result=await r.json()
             # Shared speaker must never use a personal/admin profile.
-            if result.get("admin") is not False or result.get("home_access") is not False:
+            if result.get("admin") is not False or result.get("shared_profile") is not True:
                 raise ValueError("Use a dedicated restricted speaker profile")
             return result
 

@@ -1,5 +1,5 @@
 name: Atlas AI
-version: "0.4.6"
+version: "0.4.7"
 slug: atlas_ai
 description: Personal voice assistant, private local state, optional free-only models.
 url: https://github.com/danielgeo96/atlas-ai/tree/atlas-core-foundation/foundation
@@ -20,6 +20,12 @@ tmpfs: true
 options:
   atlas_token: ""
   setup_token: ""
+  mail_provider: ""
+  mail_username: ""
+  mail_password: ""
+  mobile_notify: ""
+  assist_peer_ip: ""
+  public_briefing_confirmed: false
   music_player: ""
   music_entry_id: ""
   music_username: ""
@@ -67,6 +73,12 @@ options:
 schema:
   atlas_token: password
   setup_token: password?
+  mail_provider: str?
+  mail_username: str?
+  mail_password: password?
+  mobile_notify: str?
+  assist_peer_ip: str?
+  public_briefing_confirmed: bool
   music_player: str?
   music_entry_id: str?
   music_username: str?

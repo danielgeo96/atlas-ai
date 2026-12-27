@@ -73,7 +73,7 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None, household=None, music=None, todo_entity="", alert_rules=(), presence_entity="", traffic_entity="", automation_enabled=False) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None, household=None, music=None, todo_entity="", alert_rules=(), presence_entity="", traffic_entity="", automation_enabled=False, mail_provider="", mail_username="", mail_password="", mail_factory=None, mobile_notify="", briefing_speech=None, assist_peer_ip="") -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
     state=state or State(router.usage.path)
@@ -89,6 +89,12 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     translation=Translation()
     weather=weather or Weather()
     profiles=profiles or Profiles(state,token)
+    if assist_peer_ip:
+        from ipaddress import ip_address
+        address=ip_address(assist_peer_ip)
+        if not address.is_private or address.is_loopback or address.is_unspecified or address.is_multicast:
+            raise ValueError("Trusted internal Assist peer required")
+        assist_peer_ip=str(address)
     calendars={"owner":calendar}
     music_profiles={"owner":music}
     from .routines import Routines
@@ -132,7 +138,17 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         event_rules[person.id]=EventRules(home,person.state,home_access=person.home_access,admin=person.admin,
             presence=presence_entity if person.admin else person.presence_entity,automation=automation_enabled)
         daily_info[person.id]=DailyInfo(person.state,home,web_research,traffic_entity if person.admin else person.traffic_entity)
-    notifications=Notifications(profiles,home,notify_ha,speaker)
+    from .mailbox import Mailbox
+    mailboxes={}
+    for person in profiles.items:
+        args=(mail_provider,mail_username,mail_password) if person.admin else (person.mail_provider,person.mail_username,person.mail_password)
+        mailboxes[person.id]=Mailbox(*args,**({"factory":mail_factory} if mail_factory else {}))
+    mail_accounts=[(m.provider,m.username.casefold()) for m in mailboxes.values() if m.enabled]
+    if len(mail_accounts)!=len(set(mail_accounts)):raise ValueError("Personal mail accounts must be distinct")
+    from .briefing_speaker import BriefingSpeaker
+    public_briefing=BriefingSpeaker(home,speaker,weather,briefing_speech)
+    mobile_services={p.id:mobile_notify if p.admin else p.mobile_notify for p in profiles.items}
+    notifications=Notifications(profiles,home,notify_ha,speaker,mobile_services=mobile_services,briefing=public_briefing)
     from .alerts import Alerts
     alerts=Alerts(home,state,alert_rules)
     class RestrictedHome:
@@ -155,7 +171,11 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         if ingress_only:
             peer=request.client.host if request.client else ""
             media_fetch=request.url.path.startswith("/v1/speaker/media/") and request.method in ("GET","HEAD") and speaker.allowed_peer(peer)
-            if peer!="172.30.32.2" and not media_fetch and not (peer in ("127.0.0.1","::1") and request.url.path=="/health"):
+            assist=False
+            if assist_peer_ip and peer==assist_peer_ip and (request.method,request.url.path) in {("GET","/v1/status"),("POST","/v1/chat"),("POST","/v1/chat/stream")}:
+                candidate=profiles.authenticate(request.headers.get("authorization",""))
+                assist=bool(candidate and candidate.id=="shared" and not candidate.admin)
+            if peer!="172.30.32.2" and not assist and not media_fetch and not (peer in ("127.0.0.1","::1") and request.url.path=="/health"):
                 return Response(status_code=403,headers={"Cache-Control":"no-store"})
         r=await call_next(request)
         r.headers["Cache-Control"]="no-store"
@@ -203,11 +223,25 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar_for(profile).enabled,"music_enabled":bool(music_for(profile).player),"calendar_writes":calendar_for(profile).writes,"todo_enabled":bool(routines[profile.id].entity),"partner_pairing":profile.admin and any(p.id=="partner" for p in profiles.items),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar_for(profile).enabled,"music_enabled":bool(music_for(profile).player),"calendar_writes":calendar_for(profile).writes,"todo_enabled":bool(routines[profile.id].entity),"partner_pairing":profile.admin and any(p.id=="partner" for p in profiles.items),"shared_pairing":profile.admin and any(p.id=="shared" for p in profiles.items),"shared_profile":profile.id=="shared","mail_enabled":mailboxes[profile.id].enabled,"mobile_enabled":bool(mobile_services[profile.id]),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+
+    @app.get("/v1/setup",dependencies=protected)
+    def setup_status(profile:Profile=Depends(admin)):
+        # Configuration inventory only; no external calls or account data.
+        return {"home_configured":not home.simulated,"device_count":len(home.devices),
+                "model_configured":live,"speech_input_configured":voice.stt_enabled,
+                "speaker_configured":speaker.enabled,"public_briefing_configured":public_briefing.enabled,
+                "local_search_configured":web_research.enabled,"assist_peer_configured":bool(assist_peer_ip),
+                "profiles":[{"label":p.label,"shared":p.id=="shared","calendar":calendar_for(p).enabled,
+                    "music":bool(music_for(p).player),"reminders":bool(routines[p.id].entity),
+                    "mail":mailboxes[p.id].enabled,"mobile_push":bool(mobile_services[p.id]),
+                    "presence":bool(event_rules[p.id].presence),"traffic":bool(daily_info[p.id].traffic)}
+                    for p in profiles.items],"note":"Configuration only; physical integrations not verified."}
 
     @app.get('/v1/household/pairing',dependencies=protected)
-    def pair_household(profile:Profile=Depends(admin)):
-        person=next((p for p in profiles.items if p.id=="partner"),None)
+    def pair_household(kind:str="partner",profile:Profile=Depends(admin)):
+        if kind not in ("partner","shared"):raise HTTPException(404,"Unknown profile")
+        person=next((p for p in profiles.items if p.id==kind),None)
         if person is None:raise HTTPException(404,"Partner profile unavailable")
         return {"label":person.label,"token":person.token}
 
@@ -227,9 +261,13 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
                 if message.voice_response and answer.audio_wav and emit_audio is None:
                     result["audio_wav_base64"]=base64.b64encode(answer.audio_wav).decode("ascii")
                 return result
-            local=household_intent(message.text,household) if profile.admin else None
+            local=public_briefing.intent(message.text,profile)
+            if local is None and profile.id=="shared" and message.text.strip().rstrip("?!.,") in ("מי אני","איך קוראים לי","מה השם שלי"):
+                local="זהו הרמקול המשותף. עדיין אין זיהוי קולי מאומת; פתח את הפרופיל האישי שלך בטלפון."
+            if local is None:local=household_intent(message.text,household) if profile.admin else None
             if local is None and not profile.admin:
                 local=household_intent(message.text,{"owner":profile.label})
+            if local is None:local=mailboxes[profile.id].intent(message.text,session)
             if local is None:local=event_rules[profile.id].intent(message.text,session)
             if local is None:local=calendar_for(profile).intent(message.text,profile.admin or profile.id in calendars,session)
             if local is None:local=music_for(profile).intent(message.text,profile.id in music_profiles)
@@ -549,4 +587,5 @@ def create_app():
     if not providers and setup and household:providers=gateway_providers(setup,os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"))
     router=Router(providers,Usage(db)) if providers else demo_router(db)
     home=configured_home(state,os.environ)
-    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER",""),os.environ.get("ATLAS_MUSIC_ENTRY_ID",""),username=os.environ.get("ATLAS_MUSIC_USERNAME",""),playlist=os.environ.get("ATLAS_MUSIC_PLAYLIST","")),todo_entity=os.environ.get("ATLAS_TODO_ENTITY",""),alert_rules=json.loads(os.environ.get("ATLAS_HOME_ALERTS","[]")),presence_entity=os.environ.get("ATLAS_PRESENCE_ENTITY",""),traffic_entity=os.environ.get("ATLAS_TRAFFIC_ENTITY",""),automation_enabled=os.environ.get("ATLAS_HOME_AUTOMATION_CONFIRMED")=="yes",speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ,household),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
+    from .briefing_speaker import configured_briefing_speech
+    return build_app(router,token,state=state,home=home,household=household,mobile_notify=os.environ.get("ATLAS_MOBILE_NOTIFY",""),briefing_speech=configured_briefing_speech(os.environ),assist_peer_ip=os.environ.get("ATLAS_ASSIST_PEER_IP",""),music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER",""),os.environ.get("ATLAS_MUSIC_ENTRY_ID",""),username=os.environ.get("ATLAS_MUSIC_USERNAME",""),playlist=os.environ.get("ATLAS_MUSIC_PLAYLIST","")),todo_entity=os.environ.get("ATLAS_TODO_ENTITY",""),alert_rules=json.loads(os.environ.get("ATLAS_HOME_ALERTS","[]")),presence_entity=os.environ.get("ATLAS_PRESENCE_ENTITY",""),traffic_entity=os.environ.get("ATLAS_TRAFFIC_ENTITY",""),automation_enabled=os.environ.get("ATLAS_HOME_AUTOMATION_CONFIRMED")=="yes",mail_provider=os.environ.get("ATLAS_MAIL_PROVIDER",""),mail_username=os.environ.get("ATLAS_MAIL_USERNAME",""),mail_password=os.environ.get("ATLAS_MAIL_PASSWORD",""),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ,household),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")

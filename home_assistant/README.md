@@ -7,9 +7,12 @@ Home Assistant control: configure Assist's local intent handling separately.
 It is syntax checked but has not been installed or run on a real HA instance.
 
 ## Once Atlas Core is running on a trusted reachable host
-1. Create a dedicated restricted Atlas profile (private unique token, no admin,
-   no home access). The profile is shared by the voice satellite; do not put
-   personal memory, personal tasks or admin credentials in that profile.
+1. Use the automatically provisioned dedicated shared profile in Atlas 0.4.7
+   (administrator dashboard pairing button); no personal account mappings.
+   Never enter an owner or partner credential. For the add-on route configure
+   the verified exact private HA Core source IP as assist_peer_ip; only the
+   authenticated shared status/chat routes become reachable from that peer.
+   Review shared device permissions before enabling home voice writes.
 2. Copy the atlas_agent directory under HA's /config/custom_components/.
 3. Restart HA, add Atlas Agent under Settings > Devices & services, enter private
    Atlas URL and shared profile token. HTTPS recommended; opt in for trusted HTTP.

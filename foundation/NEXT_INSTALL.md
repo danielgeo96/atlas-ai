@@ -208,3 +208,63 @@ utterances go into the translation-only prompt instead of tool dispatch, no
 personal context or memories are included, and `בטל מצב תרגום` exits. This is
 turn-by-turn translation with interruption support from existing audio pipeline,
 not simultaneous interpreter audio or local offline translation.
+
+### Private mail, phone notifications, public briefing and shared speaker (0.4.7)
+
+The private preset now provisions a dedicated shared profile and persistent random
+credential in addition to the partner profile. Use the administrator's
+"צימוד רמקול משותף" button to reveal it locally. Neither the personal owner nor
+partner token belongs on shared microphones. The shared profile has only
+explicitly approved shared home devices and its own shared state, not personal
+calendar, Spotify, Apple reminders, presence, traffic, mail or mobile push.
+A request "מי אני" from the shared profile explicitly says identity is unknown.
+No biometric samples are recorded or classified. Real speaker recognition and
+speaker enrolment must still be evaluated with consenting household members;
+voice identity alone should not authorize private account actions.
+
+The HA Assist adapter now requires the dedicated shared profile. For an HA
+add-on internal route, set `assist_peer_ip` to the verified exact private HA Core
+source IP; only GET status and POST chat/chat-stream with the shared token are
+allowed through that peer. The actual internal address and reachability must be
+verified on the installed HA OS host. Do not expose a public port. The separate
+Pi satellite also checks its shared role before opening the microphone.
+
+Optional personal email: configure `mail_provider` ("gmail" or "icloud"),
+`mail_username`, and `mail_password` (app-specific password only) in the private
+HA options for the owner, or the corresponding keys in the partner's private
+profile mapping. Each person must authorize their own mailbox; some accounts
+do not permit app passwords. Use 2-step verification, never enter a normal
+account password or put secrets in Git. Gmail and iCloud are fixed TLS IMAP
+servers. Atlas opens INBOX read-only, inspects only the latest 20 message
+headers, returns up to eight, and can retrieve a bounded plain-text preview by
+number in the same authenticated session within five minutes. It does not mark
+messages read, open attachments, load images, send email, or transmit email
+text to the LLM. "מה המיילים האחרונים שלי", "יש לי מיילים חדשים", "תציג מייל 1".
+This is a recent-mail overview/preview, not AI summarization of the entire inbox.
+Drafting text is supported by ordinary model conversation, not actual sending.
+
+For optional personal iPhone push, install the HA Companion app, grant
+notifications, and map each person's verified distinct `notify.mobile_app_*`
+service through owner `mobile_notify` or the partner's `mobile_notify` mapping.
+A recent due reminder submits only a generic message, not the reminder text.
+There is no automatic retry after uncertain delivery; the private inbox remains
+the source of truth. No claim of delivery or emergency notification reliability.
+
+For optional public morning audio, the container includes eSpeak NG as a
+no-network Hebrew fallback (robotic quality, real version/voice must be tested).
+Enable `public_briefing_confirmed` after connecting the HomePod and verifying
+speaker routing. From the owner's authenticated profile say
+"‏הפעל תדריך קולי בבית" and "קבע לי תדריך בוקר כל יום ב-08:00".
+Only a public greeting and configured weather are read aloud; private details
+remain in the authenticated requested briefing. Plays at most once per day,
+only for a recent due event and an idle/off/standby player, and skips unavailable
+or occupied speakers. No retry after uncertainty. A HomePod may fail to decode
+or play audio, so verify this at home. No paid TTS service is required.
+
+The owner dashboard now displays a setup inventory (configured vs missing,
+not proof of live connectivity). The remaining installation sequence is:
+backup HA, install app and set the private local token/setup password; test
+local and model functions; authorize personal integrations separately; test
+shared Assist and microphone, speaker, private phone notification, provider
+quotas, and reboot/autostart. Do not enable unattended device actions until
+real-device testing succeeds.

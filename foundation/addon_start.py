@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 UID=10001
 PRIORITY=("gemini","groq","openrouter","cloudflare")
 TEXT={
+    "mobile_notify":"ATLAS_MOBILE_NOTIFY","assist_peer_ip":"ATLAS_ASSIST_PEER_IP",
+    "mail_provider":"ATLAS_MAIL_PROVIDER","mail_username":"ATLAS_MAIL_USERNAME","mail_password":"ATLAS_MAIL_PASSWORD",
     "home_alerts_json":"ATLAS_HOME_ALERTS","presence_entity":"ATLAS_PRESENCE_ENTITY","traffic_entity":"ATLAS_TRAFFIC_ENTITY",
     "music_username":"ATLAS_MUSIC_USERNAME","music_playlist":"ATLAS_MUSIC_PLAYLIST","todo_entity":"ATLAS_TODO_ENTITY",
     "atlas_token":"ATLAS_TOKEN","setup_token":"ATLAS_SETUP_TOKEN","music_player":"ATLAS_MUSIC_PLAYER","music_entry_id":"ATLAS_MUSIC_ENTRY_ID","assistant_name":"ATLAS_ASSISTANT_NAME","timezone":"ATLAS_TIMEZONE",
@@ -20,6 +22,7 @@ TEXT={
     "profiles_json":"ATLAS_PROFILES","speaker_entity":"ATLAS_SPEAKER_ENTITY","speaker_media_base":"ATLAS_SPEAKER_MEDIA_BASE","speaker_fetch_ip":"ATLAS_SPEAKER_FETCH_IP",
 }
 FLAGS={
+    "public_briefing_confirmed":"ATLAS_PUBLIC_BRIEFING_CONFIRMED",
     "home_automation_confirmed":"ATLAS_HOME_AUTOMATION_CONFIRMED",
     "gemini_free_only":"GEMINI_FREE_ONLY_CONFIRMED","groq_free_only":"GROQ_FREE_ONLY_CONFIRMED",
     "openrouter_free_only":"OPENROUTER_FREE_ONLY_CONFIRMED","cloudflare_free_only":"CLOUDFLARE_FREE_ONLY_CONFIRMED",

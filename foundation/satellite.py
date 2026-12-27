@@ -25,6 +25,13 @@ class SatelliteClient:
         self.client=client
         self.new_session()
 
+    def require_shared(self):
+        with httpx.Client(timeout=8,trust_env=False,follow_redirects=False) as default:
+            response=(self.client or default).get(self.url+"/v1/status",headers={"Authorization":"Bearer "+self.token})
+            response.raise_for_status()
+            status=response.json()
+            if status.get("shared_profile") is not True or status.get("admin") is not False:
+                raise ValueError("Use the dedicated shared satellite profile")
     def new_session(self):
         self.session=secrets.token_hex(16)
 
@@ -62,6 +69,7 @@ def main():
     gate=LocalVoiceGate(recognizer)
     tts=OfflineSpeech(os.environ["ATLAS_ESPEAK_CLI"]) if os.environ.get("ATLAS_ESPEAK_CLI") else None
     api=SatelliteClient(os.environ["ATLAS_SATELLITE_URL"],os.environ["ATLAS_SATELLITE_TOKEN"])
+    api.require_shared()
     frames=queue.Queue(maxsize=100)
     done=queue.Queue()
     active=None

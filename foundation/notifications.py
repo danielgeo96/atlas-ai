@@ -5,6 +5,7 @@ from threading import Event,Thread
 import hashlib
 import io
 import math
+import re
 import struct
 import wave
 
@@ -26,11 +27,16 @@ def stamp():return datetime.now(timezone.utc).isoformat()
 
 
 class Notifications:
-    def __init__(self,profiles,home,enabled=False,speaker=None):
+    def __init__(self,profiles,home,enabled=False,speaker=None,mobile_services=None,briefing=None):
         self.profiles=profiles
         self.home=home
         self.enabled=enabled and not home.simulated
         self.speaker=speaker
+        self.briefing=briefing
+        self.mobile_services=mobile_services or {}
+        services=[v for v in self.mobile_services.values() if v]
+        if len(services)!=len(set(services)) or any(not re.fullmatch(r"notify\.mobile_app_[a-z0-9_]+",s) for s in services) or (services and home.simulated):
+            raise ValueError("Private phone services must be distinct and explicitly configured")
         self.stop_event=Event()
         self.thread=None
         for p in profiles.items:
@@ -40,6 +46,9 @@ class Notifications:
             attempts INTEGER NOT NULL DEFAULT 0, next_attempt TEXT NOT NULL DEFAULT '')""")
             if "alarm_sent" not in {r["name"] for r in p.state.rows("PRAGMA table_info(notification_events)")}:
                 p.state.execute("ALTER TABLE notification_events ADD COLUMN alarm_sent INTEGER NOT NULL DEFAULT 0")
+            for column in ("mobile_sent","briefing_sent"):
+                if column not in {r["name"] for r in p.state.rows("PRAGMA table_info(notification_events)")}:
+                    p.state.execute("ALTER TABLE notification_events ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0")
 
     def tick(self):
         for p in self.profiles.items:
@@ -52,13 +61,31 @@ class Notifications:
             for r in state.due():
                 ident=hashlib.sha256((p.id+":"+r["id"]+":"+r["due"]).encode()).hexdigest()[:32]
                 state.execute("INSERT OR IGNORE INTO notification_events(id,reminder_id,due,text,created) VALUES(?,?,?,?,?)",(ident,r["id"],r["due"],r["text"],stamp()))
-            if p.admin and self.speaker and self.speaker.enabled:
+            if (p.admin or p.id=="shared") and self.speaker and self.speaker.enabled:
                 # Reserve before submitting: never repeat automatically after a timeout.
                 cutoff=(datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat()
                 for event in state.rows("""SELECT n.id FROM notification_events n JOIN reminders r ON r.id=n.reminder_id
                     WHERE n.dismissed=0 AND n.alarm_sent=0 AND n.due>=? AND r.kind='timer' AND r.ack=0 AND r.due=n.due LIMIT 3""",(cutoff,)):
                     if state.execute("UPDATE notification_events SET alarm_sent=1 WHERE id=? AND alarm_sent=0",(event["id"],)):
                         try:self.speaker.play(alarm_wav())
+                        except Exception:pass
+            service=self.mobile_services.get(p.id)
+            if service:
+                cutoff=(datetime.now(timezone.utc)-timedelta(minutes=30)).isoformat()
+                for event in state.rows("SELECT id FROM notification_events WHERE dismissed=0 AND mobile_sent=0 AND due>=? LIMIT 5",(cutoff,)):
+                    if state.execute("UPDATE notification_events SET mobile_sent=1 WHERE id=? AND mobile_sent=0 AND dismissed=0",(event["id"],)):
+                        try:self.home.request("POST","/api/services/notify/"+service.split(".",1)[1],json={"title":"Atlas","message":"יש תזכורת שמחכה לך באטלס."})
+                        except Exception:pass
+            if p.admin and self.briefing and self.briefing.enabled and state.setting("public_briefing")=="yes":
+                cutoff=(datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat()
+                day=datetime.now(timezone.utc).date().isoformat()
+                for event in state.rows("""SELECT n.id FROM notification_events n JOIN reminders r ON r.id=n.reminder_id
+                    WHERE n.dismissed=0 AND n.briefing_sent=0 AND n.due>=? AND r.kind='reminder' AND r.repeat_days=1
+                    AND r.text='תדריך בוקר' AND r.ack=0 AND r.due=n.due LIMIT 1""",(cutoff,)):
+                    if state.setting("last_public_briefing_day")==day:break
+                    if state.execute("UPDATE notification_events SET briefing_sent=1 WHERE id=? AND briefing_sent=0 AND dismissed=0",(event["id"],)):
+                        state.set_setting("last_public_briefing_day",day)
+                        try:self.briefing.play()
                         except Exception:pass
             if self.enabled and p.admin:
                 # The shared HA frontend must never receive private reminder content.

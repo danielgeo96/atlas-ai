@@ -1,7 +1,7 @@
 {
   "domain": "atlas_agent",
   "name": "Atlas Agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "documentation": "https://github.com/danielgeo96/atlas-ai",
   "codeowners": [],
   "dependencies": ["conversation"],

@@ -1,6 +1,7 @@
 FROM python:3.12-slim AS common
 WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && useradd --create-home --uid 10001 atlas && mkdir /data && chown atlas:atlas /data
 COPY --chown=atlas:atlas . /app/foundation
 ENV PYTHONDONTWRITEBYTECODE=1 ATLAS_DB=/data/atlas.sqlite3

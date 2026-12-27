@@ -1,3 +1,11 @@
+## 0.4.7 (experimental)
+
+- Separate read-only Gmail/iCloud IMAP header overview and bounded plaintext previews; no SMTP, attachments or model transmission.
+- Profile-scoped, generic opt-in HA Companion phone push, and owner-opt-in scheduled public greeting/weather audio (local speech, skips occupied speaker).
+- Dedicated provisioned shared profile with no private account mapping; restricted shared Assist peer path and satellite role check.
+- Administrator setup inventory of configured integrations, not proof of connectivity.
+- Tests use mocks; actual accounts, audio quality, hardware, internal HA network and recognition enrolment still require user-side verification.
+
 ## 0.4.6 (experimental)
 
 - Private, confirmed observed-event reminders (arrival/departure and assigned sensor states), persistent rules with safe baseline on restart, cooldown and deletion.

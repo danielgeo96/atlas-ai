@@ -93,9 +93,10 @@ produce a native WAV for this replay button.
 - The app uses no Supervisor API grant or host filesystem mount except its private
   data. The startup wrapper drops to an unprivileged account before launching
   the server. Ingress accepts only the expected Supervisor peer, plus loopback
-  health checks and the optional strictly scoped HA media fetch route.
+  health checks, the optional strictly scoped HA media fetch route and the
+  configured internal Assist peer restricted to shared-profile status/chat.
 - The optional standalone Assist agent is not automatically installed. Its
-  internal connection path must be designed and tested separately; do not open
+  internal connection path is explicitly configured and must be tested on-device; do not open
   a public API port to make it work.
 
 ## Examples
