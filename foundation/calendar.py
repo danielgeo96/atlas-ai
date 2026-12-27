@@ -9,6 +9,7 @@ import re
 import secrets
 
 from .home import HomeError
+from .personal import clock_time
 
 
 class CalendarError(Exception): pass
@@ -81,7 +82,7 @@ class Calendar:
         except HomeError:raise CalendarError("Calendar request outcome unknown; verify before retrying") from None
         return {"status":"submitted"}
 
-    def intent(self,text,admin):
+    def intent(self,text,admin,actor=""):
         q=" ".join(text.strip().rstrip("?!.,").split())
         dates={"מה יש לי ביומן היום":"today","מה יש ביומן היום":"today","מה יש לי היום ביומן":"today",
                "מה יש לי ביומן מחר":"tomorrow","מה יש ביומן מחר":"tomorrow","מה יש לי מחר ביומן":"tomorrow"}
@@ -96,6 +97,32 @@ class Calendar:
                 stamp="כל היום" if len(e["start"])==10 else datetime.fromisoformat(e["start"]).strftime("%H:%M")
                 entries.append(stamp+" — "+e["title"])
             return "ביומן: "+"; ".join(entries)+(". קיימים אירועים נוספים." if len(events)>8 or result["truncated"] else ".")
+        if q in ("אשר אירוע","אשר את האירוע","תאשר את האירוע","בטל אירוע","בטל את האירוע"):
+            if not admin or not actor:return "לא ניתן לאשר אירוע בשיחה הזו."
+            with self.lock:
+                matches=[k for k,v in self.pending.items() if v[0]==actor and v[2]>self.clock()]
+                if len(matches)!=1:return "אין אירוע אחד שממתין לאישור בשיחה הזו."
+                key=matches[0]
+                if q.startswith("בטל"):
+                    self.pending.pop(key,None)
+                    return "ביטלתי את הבקשה. היומן לא שונה."
+            try:self.confirm(key,actor)
+            except CalendarError:return "לא ניתן לוודא שהאירוע נוצר. בדוק ביומן לפני ניסיון נוסף."
+            return "שלחתי בקשה להוספת האירוע ליומן."
+        m=re.fullmatch(r"(?:תוסיף|הוסף|תקבע|קבע) (?:ליומן|אירוע|פגישה) (היום|מחר) ב(?:שעה )?[- ]?(\d{1,2}):(\d{2}) (.+)",q)
+        if m:
+            if not admin or not self.writes or not actor:return "יצירה קולית עדיין לא מחוברת ליומן הזה."
+            d=datetime.now(self.zone).date()+timedelta(days=m[1]=="מחר")
+            start=clock_time(d,int(m[2]),int(m[3]),self.zone)
+            if not start:return "ציין שעה תקינה וחד משמעית."
+            try:
+                # A session has at most one pending voice event.
+                with self.lock:
+                    for k,v in list(self.pending.items()):
+                        if v[0]==actor:self.pending.pop(k,None)
+                self.prepare(m[4],start,start+timedelta(hours=1),actor)
+            except (CalendarError,ValueError):return "לא הוכן אירוע. בדוק שהמועד בעתיד."
+            return f"הכנתי אירוע: {m[4]}, {m[1]} בשעה {start:%H:%M}, למשך שעה. אמור אשר אירוע כדי להוסיף ליומן, או בטל אירוע."
         if re.match(r"^(?:תוסיף|הוסף|תקבע|קבע|תיצור|צור|תמחק|מחק) (?:אירוע|פגישה)(?: |$)",q):
             return "יצירת אירוע דורשת פתיחת מסך היומן ואישור מפורש. לא שיניתי את היומן."
         return None

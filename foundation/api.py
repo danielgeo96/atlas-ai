@@ -18,6 +18,8 @@ from .state import State
 from .home import Home, HomeError, configured_home
 from .providers import configured_providers
 from .tools import local_intent
+from .household import load_profile, household_intent, household_context, CityWeather
+from .music import Music
 from .voice import Voice
 from .context import Context
 from .calendar import Calendar, CalendarError
@@ -70,7 +72,7 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None, household=None, music=None) -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
     state=state or State(router.usage.path)
@@ -78,6 +80,8 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     voice=voice or Voice(state,router.usage,{})
     speaker=speaker or HomePod()
     calendar=calendar or Calendar(zone=zone)
+    household=household or {}
+    music=music or Music()
     live=any(not p.simulated for p in router.providers)
     context=Context()
     weather=weather or Weather()
@@ -155,7 +159,9 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         state=profile.state
         try:
             if cancelled():raise TurnCancelled()
-            local=calendar.intent(message.text,profile.admin)
+            local=household_intent(message.text,household) if profile.admin else None
+            if local is None:local=calendar.intent(message.text,profile.admin,session)
+            if local is None:local=music.intent(message.text,profile.admin and profile.home_access)
             if local is None:local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
             # A local action may already have executed; do not overwrite its result
@@ -182,6 +188,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             if live:
                 anchor="תאריך ושעה מקומיים לפי אזור הזמן המוגדר: "+datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M")+" "+zone+". אין להסיק מזה מידע עדכני אחר."
                 prefix=preferences.get(tone,preferences["warm"])+"\n"+anchor+"\n"
+                if profile.admin and household:prefix+=household_context(household)+"\n"
                 if len(prompt)+len(prefix)<=4000:prompt=prefix+prompt
             answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
             if cancelled():raise TurnCancelled()
@@ -449,4 +456,6 @@ def create_app():
     providers=configured_providers()
     router=Router(providers,Usage(db)) if providers else demo_router(db)
     home=configured_home(state,os.environ)
-    return build_app(router,token,state=state,home=home,speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
+    setup=os.environ.get("ATLAS_SETUP_TOKEN","")
+    household=load_profile(state,setup)
+    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER","")),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")

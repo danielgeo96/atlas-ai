@@ -58,3 +58,30 @@ Home Assistant OS, satellite or provider tests. No real deployment has been done
 - Optional generic search needs a configured and trusted SearXNG instance.
 - The mobile lab wake demo is a transcript-only logic test; a real local wake
   recognizer and microphone must still be evaluated on-device.
+
+### Private household quick setup (0.4.0)
+Use the existing Atlas access password as `setup_token` (never commit it). The
+private household preset is retrieved from the existing authenticated Worker,
+stored in the local database, and used for owner-only name answers. The
+assistant uses the preset for personalized owner conversations; the owner
+profile is not voice-biometric identity verification. An existing valid
+32+ character `atlas_token` still authenticates the local dashboard. If the
+cloud access password is unavailable, the locally cached profile still works.
+
+Weather uses the preset city by default; explicitly named cities are sent
+alone to the existing weather endpoint. Examples: "מה מזג האוויר מחר בהנובר",
+"מה מזג האוויר היום". Local timers and lists work without a model.
+
+For calendar creation, configure the existing Google Calendar integration in
+Home Assistant, the approved `calendar_entity`, and calendar write permission.
+Example: "תוסיף ליומן מחר ב-15:00 פגישה" prepares a one-hour event. "אשר אירוע"
+confirms in that same authenticated conversation; "בטל אירוע" cancels.
+No calendar writes happen without confirmation.
+
+For music, install/connect Music Assistant with an authorized source/library,
+then set `music_player` to its actual Home Assistant media_player entity.
+Once the live Home Assistant connection is configured, say "תנגן שיר [name]",
+"שים פלייליסט [name]" or "תפסיק את המוזיקה". The service submits play requests
+rather than claiming playback has been verified. This does not add a paid
+music or AI subscription. Actual device paths, connectivity, HomePod volume
+and alarm audibility must be checked on the home network.
