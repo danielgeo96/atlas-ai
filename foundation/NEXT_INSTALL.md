@@ -92,3 +92,48 @@ Once the live Home Assistant connection is configured, say "תנגן שיר [nam
 "שים פלייליסט [name]", "תשמיע לי שירים של [artist]", or "תפסיק את המוזיקה". Optional `music_entry_id` enables strict Spotify URI search; when only Spotify is configured in Music Assistant, the simpler name-based playback works without it. The service submits play requests
 rather than claiming playback has been verified. Spotify Premium must already be available; Atlas and Music Assistant do not add a paid AI or music subscription. Actual device paths, connectivity, HomePod volume
 and alarm audibility must be checked on the home network.
+
+### Household accounts and routines (0.4.4)
+
+The existing private household preset creates the second household profile on first boot and keeps its
+random credential locally. The administrator can reveal the pairing credential using the household
+pairing button; hand it directly to the second household member, not via a public page or chat.
+Each person's authenticated device uses their own Atlas token. **A shared microphone still cannot
+authenticate people from their speech.** Do not treat name recognition as authentication; on shared
+hardware, personal actions must be disabled until a separate verified identity mechanism is available.
+
+On the existing HA installation, connect each person's iCloud calendar (CalDAV) and map distinct
+calendar entities. For reminders, map distinct `todo.*` lists using Home Assistant's Apple iCloud
+integration or iOS Companion Reminders Sync where supported. No Apple passwords go into Atlas.
+Configure the administrator's `calendar_entity`, `calendar_writes_confirmed`, `todo_entity`,
+`music_player`, `music_entry_id`, `music_username`, and optionally `music_playlist`.
+The member mapping is a private `profiles_json` entry (example values only; replace with actual
+entities). When the member id is `partner`, the existing household preset supplies label and
+a persisted random token without entering a token manually:
+
+```json
+[{"id":"partner","home_access":true,"calendar_entity":"calendar.second_person","calendar_writes":true,"todo_entity":"todo.second_person","music_player":"media_player.shared_speaker","music_entry_id":"actual_ma_entry","music_username":"second_user","music_playlist":"spotify://playlist/ExampleId"}]
+```
+
+Music Assistant must have a separate account per person, with provider filtering configured to
+that person's authorized Spotify provider. Verify the installed HA/MA version supports Username
+on **both** Search and Play media (older versions may need an update). Each Spotify provider
+must be authorized by its account holder and may require an existing Premium subscription.
+A shared speaker is a shared physical queue. Both profiles' searches and playback requests
+carry their respective configured MA username; no automatic fallback to the other profile.
+The optional playlist URI is taken from each user's authorized playlist. "תנגן שירים שלי"
+uses this specific playlist; it is not an automatic import of all listening history.
+
+Examples: "מה יש לי ביומן היום", "תוסיף לתזכורות באפל לקנות חלב", "תדריך בוקר",
+"מה מצב הכלב", "האכלתי [dog]", "טיילתי עם [dog]". The dog log is shared among
+home-authorized profiles; private lists and calendar confirmation are separate. The daily
+briefing reads the assigned calendar, local tasks and current configured weather on request.
+It does not yet include traffic, news, or unattended audio broadcasting.
+
+Optional alert rules (`home_alerts_json`) refer **only** to the reviewed HA allowlist:
+```json
+[{"entity":"sensor.example_plant","mode":"below","value":20},{"entity":"binary_sensor.example_leak","mode":"equals","value":"on"},{"entity":"sensor.example_plant","mode":"unavailable"}]
+```
+Alerts poll every minute and create an owner-local reminder once per observed transition.
+Confirm actual sensor units, states, thresholds, and availability at installation. Not a
+replacement for dedicated leak, security or other safety equipment. No automatic device action.

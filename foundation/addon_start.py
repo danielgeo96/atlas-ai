@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 UID=10001
 PRIORITY=("gemini","groq","openrouter","cloudflare")
 TEXT={
+    "home_alerts_json":"ATLAS_HOME_ALERTS",
+    "music_username":"ATLAS_MUSIC_USERNAME","music_playlist":"ATLAS_MUSIC_PLAYLIST","todo_entity":"ATLAS_TODO_ENTITY",
     "atlas_token":"ATLAS_TOKEN","setup_token":"ATLAS_SETUP_TOKEN","music_player":"ATLAS_MUSIC_PLAYER","music_entry_id":"ATLAS_MUSIC_ENTRY_ID","assistant_name":"ATLAS_ASSISTANT_NAME","timezone":"ATLAS_TIMEZONE",
     "gemini_api_key":"GEMINI_API_KEY","groq_api_key":"GROQ_API_KEY","openrouter_api_key":"OPENROUTER_API_KEY",
     "cloudflare_api_key":"CLOUDFLARE_API_KEY","cloudflare_account_id":"CLOUDFLARE_ACCOUNT_ID",
@@ -30,7 +32,7 @@ def options_env(data):
         raise ValueError("Invalid Atlas app options")
     env={"ATLAS_INGRESS_ONLY":"yes","ATLAS_DB":"/data/atlas/atlas.sqlite3",
          "ATLAS_ASSISTANT_NAME":"אטלס","ATLAS_TIMEZONE":"Asia/Jerusalem",
-         "ATLAS_HA_DEVICES":"[]","ATLAS_PROFILES":"[]",
+         "ATLAS_HA_DEVICES":"[]","ATLAS_PROFILES":"[]","ATLAS_HOME_ALERTS":"[]",
          "GEMINI_MODEL":"gemini-4-live","GEMINI_DAILY_LIMIT":"0",
          "GROQ_MODEL":"openai/gpt-oss-120b","OPENROUTER_MODEL":"google/gemma-4-26b-a4b-it:free",
          "CLOUDFLARE_MODEL":"@cf/openai/gpt-oss-20b"}
@@ -57,7 +59,7 @@ def options_env(data):
             raise ValueError("Every enabled model requires a confirmed free-only account and key")
         if n=="cloudflare" and not env.get("CLOUDFLARE_ACCOUNT_ID"):raise ValueError("Cloudflare account ID required")
     env["ATLAS_LIVE_PROVIDERS"]=",".join(n for n in PRIORITY if n in names)
-    for key in ("ATLAS_HA_DEVICES","ATLAS_PROFILES"):
+    for key in ("ATLAS_HA_DEVICES","ATLAS_PROFILES","ATLAS_HOME_ALERTS"):
         if not isinstance(json.loads(env[key]),list):raise ValueError("Invalid JSON list")
     return env
 

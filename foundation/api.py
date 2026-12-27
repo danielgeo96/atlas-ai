@@ -73,7 +73,7 @@ class Done(BaseModel):
     done: bool
 
 
-def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None, household=None, music=None) -> FastAPI:
+def build_app(router: Router, token: str, state=None, home=None, voice=None, zone="Asia/Jerusalem", weather=None, profiles=None, research=None, notify_ha=False, web_research=None, ingress_only=False, speaker=None, calendar=None, household=None, music=None, todo_entity="", alert_rules=()) -> FastAPI:
     if len(token) < 32: raise ValueError('ATLAS_TOKEN must contain at least 32 characters')
     ZoneInfo(zone)
     state=state or State(router.usage.path)
@@ -87,17 +87,45 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     context=Context()
     weather=weather or Weather()
     profiles=profiles or Profiles(state,token)
+    calendars={"owner":calendar}
+    music_profiles={"owner":music}
+    from .routines import Routines
+    routines={"owner":Routines(state,home,todo_entity,zone,state,household.get("dog",""))}
+    for person in profiles.items:
+        if person.admin:continue
+        if person.calendar_entity:calendars[person.id]=Calendar(home,person.calendar_entity,person.calendar_writes,zone)
+        if person.music_player:music_profiles[person.id]=Music(home,person.music_player,person.music_entry_id,username=person.music_username,playlist=person.music_playlist)
+        routines[person.id]=Routines(person.state,home,person.todo_entity,zone,state if person.home_access else None,household.get("dog","") if person.home_access else "")
+    for values in ([c.entity for c in calendars.values() if c.entity],
+                   [m.username.casefold() for m in music_profiles.values() if m.username],
+                   [r.entity for r in routines.values() if r.entity]):
+        if len(values)!=len(set(values)):raise ValueError("Personal account mappings must be distinct")
+    if len(music_profiles)>1 and music.player and not music.username:
+        raise ValueError("All personal music accounts need explicit usernames")
+    for m in music_profiles.values():
+        m.peers=[other for other in music_profiles.values() if other is not m and other.player==m.player]
+    no_calendar=Calendar(zone=zone)
+    no_music=Music()
+    def calendar_for(profile):return calendars.get(profile.id,no_calendar)
+    def music_for(profile):return music_profiles.get(profile.id,no_music)
+    def calendar_access(profile):
+        if not profile.admin and profile.id not in calendars:raise HTTPException(403,"Calendar not assigned")
+        return calendar_for(profile)
     research=research or Research()
     web_research=web_research or WebResearch()
     notifications=Notifications(profiles,home,notify_ha,speaker)
+    from .alerts import Alerts
+    alerts=Alerts(home,state,alert_rules)
     class RestrictedHome:
         devices={}
     @asynccontextmanager
     async def lifespan(app):
         notifications.start()
+        alerts.start()
         try: yield
         finally:
-            music.close()
+            for m in music_profiles.values():m.close()
+            alerts.stop()
             notifications.stop()
     app=FastAPI(title="Atlas Core Foundation",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 
@@ -154,7 +182,13 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
 
     @app.get('/v1/status',dependencies=protected)
     def status(profile:Profile=Depends(authorize)):
-        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar.enabled and profile.admin,"music_enabled":bool(music.player and profile.admin and profile.home_access),"calendar_writes":calendar.writes and profile.admin,"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+        return {"profile":profile.label,"admin":profile.admin,"home_access":profile.home_access,"research":research.enabled,"web_research":web_research.enabled,"mode":"live" if live else "simulation","home_simulated":home.simulated,"stt":voice.stt_enabled,"stt_pcm":bool(getattr(voice,"gateway_pcm",False)),"tts":voice.tts_enabled,"native_voice":any(p.native_audio for p in router.providers),"speaker_enabled":speaker.enabled and profile.admin,"calendar_enabled":calendar_for(profile).enabled,"music_enabled":bool(music_for(profile).player),"calendar_writes":calendar_for(profile).writes,"todo_enabled":bool(routines[profile.id].entity),"partner_pairing":profile.admin and any(p.id=="partner" for p in profiles.items),"assistant_name":os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"),"timezone":zone,"providers":router.usage.provider_status(router.providers)}
+
+    @app.get('/v1/household/pairing',dependencies=protected)
+    def pair_household(profile:Profile=Depends(admin)):
+        person=next((p for p in profiles.items if p.id=="partner"),None)
+        if person is None:raise HTTPException(404,"Partner profile unavailable")
+        return {"label":person.label,"token":person.token}
 
     def execute_chat(message, x_atlas_session, profile, emit_audio=None, cancelled=lambda:False):
         if not context.validate(x_atlas_session): raise HTTPException(422,"Invalid conversation session")
@@ -163,8 +197,11 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         try:
             if cancelled():raise TurnCancelled()
             local=household_intent(message.text,household) if profile.admin else None
-            if local is None:local=calendar.intent(message.text,profile.admin,session)
-            if local is None:local=music.intent(message.text,profile.admin and profile.home_access)
+            if local is None and not profile.admin:
+                local=household_intent(message.text,{"owner":profile.label})
+            if local is None:local=calendar_for(profile).intent(message.text,profile.admin or profile.id in calendars,session)
+            if local is None:local=music_for(profile).intent(message.text,profile.id in music_profiles)
+            if local is None:local=routines[profile.id].intent(message.text,calendar_for(profile),weather)
             if local is None:local=local_intent(message.text,state,home if profile.home_access else RestrictedHome(),zone)
             q=message.text.strip()
             # A local action may already have executed; do not overwrite its result
@@ -192,8 +229,9 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             prompt=context.prompt(session,q,state.memories() if message.use_memory else (),allow_private=message.use_memory) if live else q
             if live:
                 anchor="תאריך ושעה מקומיים לפי אזור הזמן המוגדר: "+datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M")+" "+zone+". אין להסיק מזה מידע עדכני אחר."
-                prefix=preferences.get(tone,preferences["warm"])+"\n"+anchor+"\n"
+                prefix=preferences.get(tone,preferences["warm"])+"\n"+anchor+"\nאין לך הרשאות לבצע פעולות חיצוניות דרך השיחה הכללית. אל תטען ששלחת מייל, שינית יומן, יצרת אוטומציה, או ביצעת פעולה שלא אומתה.\n"
                 if profile.admin and household:prefix+=household_context(household)+"\n"
+                elif not profile.admin:prefix+="שם הפרופיל המאומת: "+profile.label+"\n"
                 if len(prompt)+len(prefix)<=4000:prompt=prefix+prompt
             answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
             if cancelled():raise TurnCancelled()
@@ -342,19 +380,19 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
         return {"deleted":True}
 
     @app.get('/v1/calendar',dependencies=protected)
-    def agenda(day:str="today",profile:Profile=Depends(admin)):
-        try:return calendar.agenda(day)
+    def agenda(day:str="today",profile:Profile=Depends(authorize)):
+        try:return calendar_access(profile).agenda(day)
         except ValueError:raise HTTPException(422,"Invalid day") from None
         except CalendarError:raise HTTPException(503,"Calendar unavailable") from None
 
     @app.post('/v1/calendar/prepare',dependencies=protected)
-    def prepare_event(body:CalendarEvent,profile:Profile=Depends(admin)):
-        try:return calendar.prepare(body.title,body.start,body.end,profile.id)
+    def prepare_event(body:CalendarEvent,profile:Profile=Depends(authorize)):
+        try:return calendar_access(profile).prepare(body.title,body.start,body.end,profile.id)
         except (ValueError,CalendarError):raise HTTPException(422,"Event rejected") from None
 
     @app.post('/v1/calendar/confirm',dependencies=protected)
-    def confirm_event(body:Confirmation,profile:Profile=Depends(admin)):
-        try:return calendar.confirm(body.confirmation,profile.id)
+    def confirm_event(body:Confirmation,profile:Profile=Depends(authorize)):
+        try:return calendar_access(profile).confirm(body.confirmation,profile.id)
         except CalendarError:raise HTTPException(422,"Confirmation rejected or outcome unknown; check calendar") from None
 
     @app.get('/v1/home',dependencies=protected)
@@ -464,4 +502,4 @@ def create_app():
     if not providers and setup and household:providers=gateway_providers(setup,os.environ.get("ATLAS_ASSISTANT_NAME","אטלס"))
     router=Router(providers,Usage(db)) if providers else demo_router(db)
     home=configured_home(state,os.environ)
-    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER",""),os.environ.get("ATLAS_MUSIC_ENTRY_ID","")),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")
+    return build_app(router,token,state=state,home=home,household=household,music=Music(home,os.environ.get("ATLAS_MUSIC_PLAYER",""),os.environ.get("ATLAS_MUSIC_ENTRY_ID",""),username=os.environ.get("ATLAS_MUSIC_USERNAME",""),playlist=os.environ.get("ATLAS_MUSIC_PLAYLIST","")),todo_entity=os.environ.get("ATLAS_TODO_ENTITY",""),alert_rules=json.loads(os.environ.get("ATLAS_HOME_ALERTS","[]")),speaker=configured_speaker(home,os.environ),calendar=Calendar(home,os.environ.get("ATLAS_CALENDAR_ENTITY",""),os.environ.get("ATLAS_CALENDAR_WRITES_CONFIRMED")=="yes",os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem")),voice=Voice(state,router.usage,gateway_token=setup if household else ""),zone=os.environ.get("ATLAS_TIMEZONE","Asia/Jerusalem"),weather=CityWeather(setup,household.get("home_city","")) if setup else Weather(os.environ.get("ATLAS_WEATHER_LAT"),os.environ.get("ATLAS_WEATHER_LON"),os.environ.get("ATLAS_WEATHER_LABEL","")),profiles=Profiles.configured(state,token,os.environ,household),research=GatewayResearch(setup) if setup and household else Research(os.environ.get("ATLAS_WIKIPEDIA_ENABLED")=="yes"),notify_ha=os.environ.get("ATLAS_HA_NOTIFICATIONS_CONFIRMED")=="yes",web_research=WebResearch(os.environ.get("ATLAS_SEARXNG_URL"),os.environ.get("ATLAS_SEARXNG_LOCAL_HTTP_CONFIRMED")=="yes"),ingress_only=os.environ.get("ATLAS_INGRESS_ONLY")=="yes")

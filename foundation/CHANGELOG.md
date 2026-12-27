@@ -1,3 +1,10 @@
+## 0.4.4 (experimental)
+
+- Separate authenticated household profiles, per-person calendar, Music Assistant user and playlist, and Apple-compatible to-do entity; reject duplicate private mappings.
+- Private preset provisions persistent partner pairing credentials on first boot. No biometric identification or identity guessing.
+- Daily briefing on request, shared dog feeding/walk log, owner-local opt-in sensor alerts.
+- Personal account routing and HA service calls are boundary-tested with mocks; real permissions, Spotify provider filtering, Apple sync, and HomePod remain installation checks.
+
 ## 0.4.3 (experimental)
 
 - Apple Calendar via iCloud CalDAV through HA's generic calendar create action; named weekdays, current-week agenda and reviewed voice events.

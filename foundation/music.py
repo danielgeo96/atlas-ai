@@ -15,13 +15,22 @@ class Music:
         "תגביר את הווליום":"volume_up","תגביר ווליום":"volume_up","תנמיך את הווליום":"volume_down","תנמיך ווליום":"volume_down",
     }
 
-    def __init__(self,home=None,player="",entry_id="",timer_factory=Timer):
-        self.home=home;self.player=player;self.entry_id=entry_id
+    def __init__(self,home=None,player="",entry_id="",timer_factory=Timer,username="",playlist=""):
+        self.home=home;self.player=player;self.entry_id=entry_id;self.username=username;self.playlist=playlist
+        self.peers=[]
         self.timer_factory=timer_factory;self.lock=Lock();self.timer=None;self.lease=None
         if player and (not re.fullmatch(r"media_player\.[a-z0-9_]+",player) or not home or home.simulated):
             raise ValueError("Music requires a configured live player")
         if entry_id and (not player or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}",entry_id)):
             raise ValueError("Invalid Music Assistant entry")
+
+        if username and (not entry_id or not re.fullmatch(r"[\w .@-]{1,80}",username)):
+            raise ValueError("Invalid Music Assistant user")
+        if playlist and (not username or not re.fullmatch(r"spotify://playlist/[A-Za-z0-9]{1,80}",playlist)):
+            raise ValueError("Invalid personal playlist")
+
+    def _user(self):
+        return {"username":self.username} if self.username else {}
 
     def _service(self,action,**data):
         return self.home.request("POST","/api/services/media_player/"+action,json={"entity_id":self.player,**data})
@@ -51,7 +60,7 @@ class Music:
     def _spotify_uri(self,title,kind):
         """Resolve only approved Spotify provider URIs; never trust arbitrary result URLs."""
         response=self.home.request("POST","/api/services/music_assistant/search?return_response",
-            json={"config_entry_id":self.entry_id,"name":title,"media_type":kind,"limit":8})
+            json={"config_entry_id":self.entry_id,"name":title,"media_type":kind,"limit":8,**self._user()})
         if not isinstance(response,dict):return None
         payload=response.get("service_response")
         if not isinstance(payload,dict):return None
@@ -92,7 +101,13 @@ class Music:
                 self._service(control)
                 return "שלחתי את הפקודה לנגן המוזיקה."
             title=m[2]
-            if not title or title in ("שלי","שלנו"):return "איזה שיר, אמן או פלייליסט תרצה לשמוע? ציין שם."
+            if title=="שלי" or (not title and self.playlist):
+                if not self.playlist:return "עדיין לא הוגדר פלייליסט אישי לפרופיל הזה."
+                for peer in self.peers:peer.close()
+                self.close()
+                self.home.request("POST","/api/services/music_assistant/play_media",json={"entity_id":self.player,"media_id":self.playlist,"media_type":"playlist","enqueue":"play",**self._user()})
+                return "שלחתי בקשה לנגן את הפלייליסט האישי שלך."
+            if not title or title=="שלנו":return "איזה שיר, אמן או פלייליסט תרצה לשמוע? ציין שם."
             kind=self.TYPES.get(m[1],"track")
             if kind=="artist":title=re.sub(r"^של ","",title)
             # Names only from users. An approved Spotify URI may come from MA search.
@@ -102,6 +117,8 @@ class Music:
             if self.entry_id:
                 media_id=self._spotify_uri(title,kind)
                 if not media_id:return "לא מצאתי תוצאה מתאימה בספוטיפיי. נסה שם מדויק יותר."
-            self.home.request("POST","/api/services/music_assistant/play_media",json={"entity_id":self.player,"media_id":media_id,"media_type":kind,"enqueue":"play"})
+            for peer in self.peers:peer.close()
+            self.close()
+            self.home.request("POST","/api/services/music_assistant/play_media",json={"entity_id":self.player,"media_id":media_id,"media_type":kind,"enqueue":"play",**self._user()})
             return "שלחתי לנגן בקשה להשמיע את "+title+"."
         except HomeError:return "לא הצלחתי לשלוח את הפקודה. בדוק שהנגן וספוטיפיי מחוברים."

@@ -1,5 +1,5 @@
 name: Atlas AI
-version: "0.4.3"
+version: "0.4.4"
 slug: atlas_ai
 description: Personal voice assistant, private local state, optional free-only models.
 url: https://github.com/danielgeo96/atlas-ai/tree/atlas-core-foundation/foundation
@@ -22,6 +22,9 @@ options:
   setup_token: ""
   music_player: ""
   music_entry_id: ""
+  music_username: ""
+  music_playlist: ""
+  todo_entity: ""
   assistant_name: "אטלס"
   timezone: "Asia/Jerusalem"
   providers: ""
@@ -44,6 +47,7 @@ options:
   home_writes_confirmed: false
   home_voice_writes_confirmed: false
   home_devices_json: "[]"
+  home_alerts_json: "[]"
   profiles_json: "[]"
   weather_lat: ""
   weather_lon: ""
@@ -62,6 +66,9 @@ schema:
   setup_token: password?
   music_player: str?
   music_entry_id: str?
+  music_username: str?
+  music_playlist: str?
+  todo_entity: str?
   assistant_name: str
   timezone: str
   providers: str
@@ -84,7 +91,8 @@ schema:
   home_writes_confirmed: bool
   home_voice_writes_confirmed: bool
   home_devices_json: str
-  profiles_json: str
+  home_alerts_json: str
+  profiles_json: password
   weather_lat: str?
   weather_lon: str?
   weather_label: str?
