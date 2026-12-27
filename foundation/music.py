@@ -85,10 +85,12 @@ class Music:
         if not allowed or not self.player:return "נגן המוזיקה עדיין לא מחובר לפרופיל הזה."
         try:
             if cancel:
+                for peer in self.peers:peer.close()
                 self.close();return "ביטלתי את טיימר עצירת המוזיקה."
             if sleep:
                 minutes=relative_minutes(sleep[1] or "1",sleep[2])
                 if minutes is None or not 1<=minutes<=1440:return "בחר זמן בין דקה ל-24 שעות."
+                for peer in self.peers:peer.close()
                 self._sleep(minutes)
                 return f"קבעתי עצירת מוזיקה בעוד {minutes} דקות, כל עוד אטלס פועל."
             if volume:
@@ -97,7 +99,9 @@ class Music:
                 self._service("volume_set",volume_level=level/100)
                 return f"שלחתי בקשה לעוצמת קול של {level} אחוז."
             if control:
-                if control=="media_stop":self.close()
+                if control=="media_stop":
+                    for peer in self.peers:peer.close()
+                    self.close()
                 self._service(control)
                 return "שלחתי את הפקודה לנגן המוזיקה."
             title=m[2]

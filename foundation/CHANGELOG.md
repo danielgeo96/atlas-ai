@@ -1,3 +1,9 @@
+## 0.4.5 (experimental)
+
+- Per-profile daily briefing reminder scheduling, shorter-response mode, and authorized device connectivity diagnostics.
+- New music requests cancel prior Atlas sleep timers on the same player.
+- The daily reminder is an invitation to request a briefing, not automatic spoken delivery.
+
 ## 0.4.4 (experimental)
 
 - Separate authenticated household profiles, per-person calendar, Music Assistant user and playlist, and Apple-compatible to-do entity; reject duplicate private mappings.

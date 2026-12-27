@@ -137,3 +137,12 @@ Optional alert rules (`home_alerts_json`) refer **only** to the reviewed HA allo
 Alerts poll every minute and create an owner-local reminder once per observed transition.
 Confirm actual sensor units, states, thresholds, and availability at installation. Not a
 replacement for dedicated leak, security or other safety equipment. No automatic device action.
+
+
+0.4.5 voice commands: "קבע לי תדריך בוקר כל יום ב-08:00" sets/replaces a
+private recurring reminder to request the briefing, "מצב שקט" changes the
+profile's answer style to shorter (not speaker volume or alarms), "מצב רגיל"
+restores the warm style, and "מה מצב הבית" checks the connectivity of configured
+devices for a home-authorized profile. For truly personalized speech on shared
+hardware, voice identification, account authorization, and privacy tests remain
+required. Do not configure the shared microphone with either personal token.

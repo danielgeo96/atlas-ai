@@ -96,3 +96,15 @@ class Accounts(TestCase):
         self.home.read.return_value="10";a.tick()
         self.assertEqual(len(self.state.reminders()),2)
         with self.assertRaises(ValueError):Alerts(self.home,self.state,[{"entity":"sensor.other","mode":"below","value":20}])
+    def test_briefing_schedule_is_private_and_replaced(self):
+        self.chat("partner","קבע לי תדריך בוקר כל יום ב-08:00")
+        self.chat("partner","קבע לי תדריך בוקר כל יום ב-09:00")
+        self.assertEqual(len(self.profiles.items[1].state.reminders()),1)
+        self.assertEqual(self.profiles.items[1].state.reminders()[0]["repeat_days"],1)
+        self.assertEqual(self.state.reminders(),[])
+        self.chat("partner","מצב שקט")
+        self.assertEqual(self.profiles.items[1].state.setting("tone"),"brief")
+        self.assertNotEqual(self.state.setting("tone"),"brief")
+        self.assertIn("אין לפרופיל",self.chat("guest","מה מצב הבית"))
+        self.home.list.return_value=[{"label":"Test lamp","available":False}]
+        self.assertIn("Test lamp",self.chat("owner","מה מצב הבית"))

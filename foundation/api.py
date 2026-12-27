@@ -90,12 +90,12 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
     calendars={"owner":calendar}
     music_profiles={"owner":music}
     from .routines import Routines
-    routines={"owner":Routines(state,home,todo_entity,zone,state,household.get("dog",""))}
+    routines={"owner":Routines(state,home,todo_entity,zone,state,household.get("dog",""),True)}
     for person in profiles.items:
         if person.admin:continue
         if person.calendar_entity:calendars[person.id]=Calendar(home,person.calendar_entity,person.calendar_writes,zone)
         if person.music_player:music_profiles[person.id]=Music(home,person.music_player,person.music_entry_id,username=person.music_username,playlist=person.music_playlist)
-        routines[person.id]=Routines(person.state,home,person.todo_entity,zone,state if person.home_access else None,household.get("dog","") if person.home_access else "")
+        routines[person.id]=Routines(person.state,home,person.todo_entity,zone,state if person.home_access else None,household.get("dog","") if person.home_access else "",person.home_access)
     for values in ([c.entity for c in calendars.values() if c.entity],
                    [m.username.casefold() for m in music_profiles.values() if m.username],
                    [r.entity for r in routines.values() if r.entity]):
