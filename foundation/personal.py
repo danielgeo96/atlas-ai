@@ -64,7 +64,7 @@ def personal_intent(q,state,zone,now=None):
         if len(items)!=1:return "לא נמצא זיכרון אחד בשם הזה. אפשר לבחור זיכרון במסך הניהול."
         state.delete_memory(items[0]["id"]);return "מחקתי את הזיכרון המקומי."
     # Timers remain in the durable local reminder inbox and do not need a model.
-    m=re.fullmatch(r"(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) טיימר ל[ -]?(\d{1,5}|[א-ת]+) (שניות|שנייה|שניה|דקות|דקה|שעות|שעה)(?: (?:בשם|ל) (.+))?",q)
+    m=re.fullmatch(r"(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) (?:לי )?טיימר ל[ -]?(\d{1,5}|[א-ת]+) (שניות|שנייה|שניה|דקות|דקה|שעות|שעה)(?: (?:בשם|ל) (.+))?",q)
     if m:
         n=m[1];unit=m[2];label=m[3] or "טיימר"
         if unit in ("שניות","שנייה","שניה"):
@@ -85,7 +85,7 @@ def personal_intent(q,state,zone,now=None):
         items=[r for r in state.reminders() if r["kind"]=="timer" and not r["ack"]]
         if not items:return "אין טיימרים פעילים."
         return "טיימרים: "+"; ".join(f'{r["text"]} — {max(0,int((datetime.fromisoformat(r["due"])-current.astimezone(timezone.utc)).total_seconds()))} שניות' for r in items[:8])
-    if re.match(r"^(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) טיימר",q):return "אפשר לומר למשל: שים טיימר ל-5 דקות."
+    if re.match(r"^(?:שים|תשים|הפעל|תפעיל|קבע|תגדיר) (?:לי )?טיימר",q):return "אפשר לומר למשל: שים טיימר ל-5 דקות."
     m=re.fullmatch(r"(?:תזכיר לי|תזכירי לי) (כל יום|כל שבוע) ב(?:שעה )?[- ]?(\d{1,2}):(\d{2}) (.+)",q)
     if m:
         repeat=1 if m[1]=="כל יום" else 7

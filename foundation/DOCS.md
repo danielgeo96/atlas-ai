@@ -4,7 +4,32 @@ This app is intended to run on a single existing Home Assistant OS host.
 It does not run a large language model locally and does not replace Home Assistant.
 The Raspberry Pi model and available resources still need a real device test.
 
-## Safe first installation
+## Private quick installation (0.4.2)
+
+For an existing Atlas cloud account, the private setup password is enough to
+import the prepared household facts and reuse the configured Gemini Live and
+Groq/OpenRouter providers. No need to re-enter family names, weather city, or
+copy individual API keys. The local dashboard still needs a separate private
+Atlas token. Keep the two credentials out of GitHub and logs.
+
+1. Back up Home Assistant, then add the repository below and install Atlas AI.
+2. Set `atlas_token` (new private 32+ character token) and `setup_token` (the
+   existing mobile Atlas access password), leaving `providers` empty.
+3. Start the app, open its Ingress UI, and authenticate with the local token.
+   Test the named household, city weather, timers, and spoken question. The
+   imported private profile stays in local SQLite; cloud model calls continue
+   to use the existing gateway and its configured limits.
+4. Connect the real HA devices, Google Calendar, and Music Assistant (only
+   the intended calendar and player). Follow the safe integration steps below.
+   No live calendar or playback is claimed until it has been tested.
+
+The home and microphone must still be physically tested. The gateway uses
+short PCM clips (at most 12 seconds), Gemini native audio, and local-device
+speech if available for text-only fallbacks. It does not enable always-listening
+wake-word hardware from the browser. Shared rooms need a reviewed restricted
+profile, not an assumption that whoever speaks is the owner.
+
+## Safe manual installation / advanced configuration
 
 1. Make a full Home Assistant backup and keep it private.
 2. In Settings → Apps (Add-ons on older versions) → App store → Repositories,
@@ -42,6 +67,8 @@ Example shape (placeholder values, not the owner's devices):
 
 HomePod playback is a separate explicit permission from home device writes.
 Only the owner can press **Play last answer on HomePod** and **Stop HomePod**.
+A configured speaker also receives a short local alarm when a new owner timer
+becomes due, with a durable inbox fallback. It may interrupt existing playback.
 The app passes a short-lived random URL to the single allowlisted media player.
 The WAV resides in memory, expires after 90 seconds, is limited to three reads
 from the configured HA peer, and is revoked on replacement or stop. The URL is

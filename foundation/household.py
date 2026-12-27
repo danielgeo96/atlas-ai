@@ -42,7 +42,8 @@ class CityWeather:
         self.token=token;self.home_city=home_city;self.client=client
     def intent(self,text):
         q=" ".join(text.strip().rstrip("?!.,").split())
-        m=re.fullmatch(r"(?:(?:מה|איך) (?:יהיה )?מזג (?:ה)?אוויר|מה התחזית|(?:האם )?יהיה גשם)(?: (.*))?",q)
+        q=re.sub(r"^(?:תגיד לי|תוכל להגיד לי) ","",q)
+        m=re.fullmatch(r"(?:(?:מה|איך) (?:יהיה |הולך להיות )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם)(?: (.*))?",q)
         if not m:return None
         rest=m[1] or ""
         day="tomorrow" if "מחר" in rest.split() else "today"

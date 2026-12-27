@@ -65,3 +65,12 @@ class HouseholdTest(unittest.TestCase):
         from foundation.notifications import alarm_wav
         from foundation.speaker import checked_wav
         self.assertEqual(len(checked_wav(alarm_wav())),96044)
+
+    def test_gateway_research_foreign_city(self):
+        from foundation.research import GatewayResearch
+        import json
+        def handler(r):
+            self.assertEqual(json.loads(r.content),{"query":"Northeim"})
+            return httpx.Response(200,json={"provider":"research","text":"City example","sources":[]})
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            self.assertEqual(GatewayResearch("private",client).search("נורטהיים")["text"],"City example")

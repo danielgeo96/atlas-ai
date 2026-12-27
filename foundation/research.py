@@ -30,6 +30,26 @@ class Research:
             return {"text":"לא הצלחתי לחפש בוויקיפדיה כרגע.","sources":[]}
 
 
+class GatewayResearch:
+    """Existing bounded encyclopedia service (English for foreign names)."""
+    enabled=True
+    def __init__(self,token,client=None):
+        self.token=token;self.client=client
+    def search(self,query):
+        query=query.strip()
+        if not 2<=len(query)<=120:raise ValueError("Invalid research query")
+        aliases={"נורטהיים":"Northeim","נורתהיים":"Northeim","נורתייים":"Northeim","נורתיים":"Northeim","הנובר":"Hanover","ברלין":"Berlin","מינכן":"Munich"}
+        query=aliases.get(query.replace("׳","").replace("'",""),query)
+        try:
+            with httpx.Client(timeout=12,follow_redirects=False,trust_env=False) as default:
+                r=(self.client or default).post("https://atlas-token-serivce.daniel96geo.workers.dev/v1/research",headers={"Authorization":"Bearer "+self.token},json={"query":query})
+                r.raise_for_status();data=r.json()
+                if data.get("provider")=="research" and isinstance(data.get("text"),str):
+                    return {"text":data["text"][:1500],"sources":data.get("sources",[])[:3]}
+        except (httpx.HTTPError,ValueError,TypeError,AttributeError):pass
+        return {"text":"לא הצלחתי לחפש בוויקיפדיה כרגע.","sources":[]}
+
+
 class WebResearch:
     """Optional reviewed SearXNG JSON endpoint. No public instances assumed."""
     def __init__(self,url=None,allow_http=False,client=None):

@@ -11,7 +11,7 @@ class Music:
     def intent(self,text,allowed):
         q=" ".join(text.strip().rstrip("?!.,").split())
         stop=q in ("תפסיק את המוזיקה","תעצור את המוזיקה","עצור מוזיקה","תפסיק מוזיקה")
-        m=re.fullmatch(r"(?:נגן|תנגן|שים|תשים|תפעיל|הפעל|תדליק) (?:את )?(?:השיר|שיר|מוזיקה|פלייליסט|אלבום|רדיו)(?: (.+))?",q)
+        m=re.fullmatch(r"(?:נגן|תנגן|שים|תשים|תפעיל|הפעל|תדליק) (?:לי )?(?:את )?(?:השיר|שיר|מוזיקה|פלייליסט|אלבום|רדיו)(?: (.+))?",q)
         if not stop and not m:return None
         if not allowed or not self.player:return "נגן המוזיקה עדיין לא מחובר לפרופיל הזה."
         if not stop and not m[1]:return "איזה שיר, אלבום או פלייליסט תרצה לשמוע?"

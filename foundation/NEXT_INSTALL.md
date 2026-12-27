@@ -59,7 +59,7 @@ Home Assistant OS, satellite or provider tests. No real deployment has been done
 - The mobile lab wake demo is a transcript-only logic test; a real local wake
   recognizer and microphone must still be evaluated on-device.
 
-### Private household quick setup (0.4.1)
+### Private household quick setup (0.4.2)
 Use the existing Atlas access password as `setup_token` (never commit it). The
 private household preset is retrieved from the existing authenticated Worker,
 stored in the local database, and used for owner-only name answers. The
