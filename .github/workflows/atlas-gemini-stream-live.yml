@@ -1,0 +1,27 @@
+name: Atlas authorized Gemini streaming smoke
+on:
+  push:
+    branches:
+      - atlas-core-foundation
+    paths:
+      - '.github/workflows/atlas-gemini-stream-live.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'danielgeo96/atlas-ai' && github.event.head_commit.message == 'Run authorized Gemini streaming smoke' && github.run_attempt == 1
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r foundation/requirements.txt
+      - name: One synthetic streamed audio turn
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_FREE_ONLY_CONFIRMED: 'yes'
+        run: python -m foundation.checks.gemini_stream_smoke

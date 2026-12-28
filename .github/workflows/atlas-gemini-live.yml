@@ -1,0 +1,27 @@
+name: Atlas authorized Gemini fallback smoke check
+on:
+  push:
+    branches:
+      - atlas-core-foundation
+    paths:
+      - '.github/workflows/atlas-gemini-live.yml'
+permissions:
+  contents: read
+jobs:
+  gemini:
+    if: github.repository == 'danielgeo96/atlas-ai' && github.event.head_commit.message == 'Run authorized free Gemini fallback smoke check' && github.run_attempt == 1
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r foundation/requirements.txt
+      - name: One real Gemini request after simulated Groq exhaustion
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_FREE_ONLY_CONFIRMED: 'yes'
+        run: python -m foundation.checks.gemini_fallback_live
