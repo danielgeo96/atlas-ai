@@ -14,6 +14,7 @@ async function call(path,method='GET',body=null,format='application/json'){
   if(!res.ok) throw new Error('הפעולה לא הצליחה ('+res.status+')');
   return path.endsWith('/speak')?res.blob():res.json();
 }
+function micAvailable(){return window.isSecureContext===true&&typeof navigator.mediaDevices?.getUserMedia==='function'&&!!window.MediaRecorder;}
 function click(id,fn){$(id).onclick=async()=>{try{$('error').textContent='';await fn();}catch(e){error(e);}};}
 function row(parent,text,buttons=[]){const r=document.createElement('div');r.className='item';const s=document.createElement('span');s.textContent=text;r.append(s);for(const [label,fn] of buttons){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{try{await fn();}catch(e){error(e);}};r.append(b);}parent.append(r);}
 function msg(text){const p=document.createElement('div');p.className='message';p.textContent=text;$('chat').append(p);}
@@ -51,7 +52,7 @@ async function refresh(){
   for(const r of reminders)row($('reminders'),(r.kind==='timer'?'טיימר: ':'')+r.text+' · '+new Date(r.due).toLocaleString('he-IL')+(r.repeat_days===1?' · כל יום':r.repeat_days===7?' · כל שבוע':'')+(r.ack?' · בוצע':''),[['מחיקה',async()=>{await call('/v1/reminders/'+r.id,'DELETE');await refresh();}]]);
 }
 async function due(){const [items,notes]=await Promise.all([call('/v1/reminders/due'),call('/v1/notifications')]);clear('due');clear('notifications');for(const r of items)row($('due'),'🔔 '+r.text,[['אישור',async()=>{await call('/v1/reminders/'+r.id+'/ack','POST');await due();await refresh();}]]);for(const n of notes)row($('notifications'),n.text,[['סגירה',async()=>{await call('/v1/notifications/'+n.id+'/dismiss','POST');await due();}]]);}
-click('connect',async()=>{token=$('token').value;config=await call('/v1/status');$('token').value='';$('login').hidden=true;$('app').hidden=false;$('mode').textContent=config.profile+' · '+(config.mode==='simulation'?'סימולציה':'מודל מחובר');$('usageCard').hidden=!config.admin;$('pairPartner').hidden=!config.partner_pairing;$('pairShared').hidden=!config.shared_pairing;$('speakerControls').hidden=!config.speaker_enabled;$('homeCard').hidden=!config.home_access;$('calendarCard').hidden=!config.calendar_enabled;$('calendarWrite').hidden=!config.calendar_writes;const prefs=await call('/v1/preferences');$('tone').value=prefs.tone;$('learning').checked=prefs.learning;$('status').textContent=(config.home_simulated?'הבית החכם מדומה. ':'בית חכם מחובר. ')+'מכסות מקומיות בלבד.';$('mic').disabled=!config.stt||!navigator.mediaDevices||!window.MediaRecorder;$('continuous').disabled=$('mic').disabled||!(config.tts||config.native_voice)||!(window.AudioContext||window.webkitAudioContext);$('voiceInfo').textContent=config.stt?(config.stt_pcm?'הקלטה עד 12 שניות דרך שער אטלס.':'הקלטה עד 30 שניות; האודיו נשלח לספק שהוגדר.'):'זיהוי קולי לא מוגדר; ניתן להקליד.';await refresh();await due();clearInterval(poll);poll=setInterval(()=>due().catch(error),3000);});
+click('connect',async()=>{token=$('token').value;config=await call('/v1/status');$('token').value='';$('login').hidden=true;$('app').hidden=false;$('mode').textContent=config.profile+' · '+(config.mode==='simulation'?'סימולציה':'מודל מחובר');$('usageCard').hidden=!config.admin;$('pairPartner').hidden=!config.partner_pairing;$('pairShared').hidden=!config.shared_pairing;$('speakerControls').hidden=!config.speaker_enabled;$('homeCard').hidden=!config.home_access;$('calendarCard').hidden=!config.calendar_enabled;$('calendarWrite').hidden=!config.calendar_writes;const prefs=await call('/v1/preferences');$('tone').value=prefs.tone;$('learning').checked=prefs.learning;$('status').textContent=(config.home_simulated?'הבית החכם מדומה. ':'בית חכם מחובר. ')+'מכסות מקומיות בלבד.';$('mic').disabled=!config.stt||!micAvailable();$('continuous').disabled=$('mic').disabled||!(config.tts||config.native_voice)||!(window.AudioContext||window.webkitAudioContext);$('voiceInfo').textContent=!window.isSecureContext?'המיקרופון דורש חיבור HTTPS מהימן. השתמש ב־Home Assistant דרך כתובת HTTPS פרטית, או ב־Assist.':config.stt&&!micAvailable()?'המיקרופון אינו זמין בדפדפן הזה.':config.stt?(config.stt_pcm?'הקלטה עד 12 שניות דרך שער אטלס.':'הקלטה עד 30 שניות; האודיו נשלח לספק שהוגדר.'):'זיהוי קולי לא מוגדר; ניתן להקליד.';await refresh();await due();clearInterval(poll);poll=setInterval(()=>due().catch(error),3000);});
 async function transcribeBlob(blob){
  if(!config.stt_pcm)return call('/v1/voice/transcribe','POST',blob,blob.type);
  const AC=window.AudioContext||window.webkitAudioContext,ctx=new AC();
@@ -70,7 +71,8 @@ async function sendText(text,active=()=>true,voiceTurn=false){
  if(!text.trim()||busy)return;saveNative(null);busy=true;$('send').disabled=true;
  try{msg('אתה: '+text);$('message').value='';const r=await call('/v1/chat','POST',{text,use_memory:$('useMemory').checked,voice_response:true});if(!active())return;msg((config.assistant_name||'אטלס')+': '+r.text);if(r.audio_wav_base64)saveNative(Uint8Array.from(atob(r.audio_wav_base64),c=>c.charCodeAt(0)));
  renderSources(r.sources);
- await refresh();if(active()){const playback=speakAnswer(r);if(voiceTurn)playback.catch(error);else await playback;}}finally{busy=false;$('send').disabled=false;}
+ // Start playback immediately; unrelated dashboard polling must not delay speech.
+ if(active()){const playback=speakAnswer(r);refresh().catch(error);if(voiceTurn)playback.catch(error);else await playback;}else refresh().catch(error);}finally{busy=false;$('send').disabled=false;}
 }
 click('send',()=>sendText($('message').value.trim()));
 click('clearContext',async()=>{if(busy||conversation)throw new Error('סיים קודם את השיחה הפעילה');await call('/v1/context','DELETE');session=newSession();clear('chat');stopAudio();saveNative(null);});
@@ -132,7 +134,7 @@ function endConversation(){
  const c=conversation;conversation=null;
  if(c)cancelVoiceTurn(c);session=newSession();
  if(c){c.active=false;clearInterval(c.tick);clearTimeout(c.limit);if(c.rec?.state==='recording'){c.discard=true;c.rec.stop();}c.stream.getTracks().forEach(t=>t.stop());c.ctx.close().catch(()=>{});}
- stopAudio();$('endContinuous').disabled=true;$('continuous').disabled=!config?.stt||!(config?.tts||config?.native_voice);$('mic').disabled=!config?.stt;
+ stopAudio();$('endContinuous').disabled=true;$('continuous').disabled=!micAvailable()||!config?.stt||!(config?.tts||config?.native_voice);$('mic').disabled=!micAvailable()||!config?.stt;
  $('voiceInfo').textContent='שיחה רציפה הסתיימה. המיקרופון סגור.';
 }
 async function startConversation(){

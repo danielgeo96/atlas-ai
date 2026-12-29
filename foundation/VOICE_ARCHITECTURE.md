@@ -34,3 +34,17 @@
   Browser fallback can use configured Azure F0 speech.
 - Local recognizer test uses a fake executable runner; actual Hebrew transcription,
   wake latency, echo cancellation and room false-wake rate are unverified.
+
+### Night routing candidate (2026-12-30)
+For text-only/Assist requests, prefer the configured text providers over native
+audio; for voice with configured TTS, text may also be used first. Keep native
+audio first when needed for speech output. Start browser playback before the
+unrelated dashboard refresh. Bound the initial Gemini Live audio wait to seven
+seconds and keep the overall generation limit; never splice backup speech after
+partial audio already played. The gateway's ephemeral token request is capped
+at four seconds, while the fallback has its own bounded timeout.
+Google now documents [Gemini Live 1](https://aistudio.google.com/docs/models/gemini-live-1)
+as a production upgrade with a [free tier](https://aistudio.google.com/docs/pricing#gemini-live-1).
+The direct provider accepts `gemini-live-1` only as an opt-in, retaining the old
+default and the existing gateway's model/token contract; true account-specific
+availability and latency remain unverified. No paid service is enabled.

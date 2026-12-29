@@ -255,7 +255,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
             if translation_notice is not None:return {"text":translation_notice,"provider":"local","simulated":False}
             if translation_prompt:
                 if not live:return {"text":"מצב תרגום דורש מודל שפה מחובר. לא ביצעתי את הפקודה.","provider":"local","simulated":True}
-                answer=router.ask(translation_prompt,emit_audio=emit_audio,cancelled=cancelled)
+                answer=router.ask(translation_prompt,emit_audio=emit_audio,cancelled=cancelled,prefer_text=not message.voice_response or voice.tts_enabled)
                 if cancelled():raise TurnCancelled()
                 result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}
                 if message.voice_response and answer.audio_wav and emit_audio is None:
@@ -309,7 +309,7 @@ def build_app(router: Router, token: str, state=None, home=None, voice=None, zon
                 if profile.admin and household:prefix+=household_context(household)+"\n"
                 elif not profile.admin:prefix+="שם הפרופיל המאומת: "+profile.label+"\n"
                 if len(prompt)+len(prefix)<=4000:prompt=prefix+prompt
-            answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled)
+            answer=router.ask(prompt,emit_audio=emit_audio,cancelled=cancelled,prefer_text=not message.voice_response or voice.tts_enabled)
             if cancelled():raise TurnCancelled()
             context.append(session,q,answer.text,private=message.use_memory,lease=lease)
             result={"text":answer.text,"provider":answer.provider,"simulated":answer.simulated}

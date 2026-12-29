@@ -14,7 +14,7 @@ TEXT={
     "home_alerts_json":"ATLAS_HOME_ALERTS","presence_entity":"ATLAS_PRESENCE_ENTITY","traffic_entity":"ATLAS_TRAFFIC_ENTITY",
     "music_username":"ATLAS_MUSIC_USERNAME","music_playlist":"ATLAS_MUSIC_PLAYLIST","todo_entity":"ATLAS_TODO_ENTITY",
     "atlas_token":"ATLAS_TOKEN","setup_token":"ATLAS_SETUP_TOKEN","music_player":"ATLAS_MUSIC_PLAYER","music_entry_id":"ATLAS_MUSIC_ENTRY_ID","assistant_name":"ATLAS_ASSISTANT_NAME","timezone":"ATLAS_TIMEZONE",
-    "gemini_api_key":"GEMINI_API_KEY","groq_api_key":"GROQ_API_KEY","openrouter_api_key":"OPENROUTER_API_KEY",
+    "gemini_api_key":"GEMINI_API_KEY","gemini_model":"GEMINI_MODEL","groq_api_key":"GROQ_API_KEY","openrouter_api_key":"OPENROUTER_API_KEY",
     "cloudflare_api_key":"CLOUDFLARE_API_KEY","cloudflare_account_id":"CLOUDFLARE_ACCOUNT_ID",
     "azure_speech_key":"AZURE_SPEECH_KEY","azure_speech_region":"AZURE_SPEECH_REGION",
     "calendar_entity":"ATLAS_CALENDAR_ENTITY","searxng_url":"ATLAS_SEARXNG_URL","home_url":"ATLAS_HA_URL","home_token":"ATLAS_HA_TOKEN","home_devices_json":"ATLAS_HA_DEVICES",
@@ -58,6 +58,8 @@ def options_env(data):
     if not isinstance(raw,str):raise ValueError("Invalid providers")
     names=[n.strip() for n in raw.split(",") if n.strip()]
     if len(names)!=len(set(names)) or set(names)-set(PRIORITY):raise ValueError("Invalid providers")
+    if env["GEMINI_MODEL"] not in ("gemini-4-live","gemini-live-1"):
+        raise ValueError("Choose an allowlisted Gemini Live model")
     for n in names:
         if env.get(n.upper()+"_FREE_ONLY_CONFIRMED")!="yes" or not env.get(n.upper()+"_API_KEY"):
             raise ValueError("Every enabled model requires a confirmed free-only account and key")
