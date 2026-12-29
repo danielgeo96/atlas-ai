@@ -52,6 +52,8 @@ def home_intent(q,home):
     q=device_name(q)
     q=re.sub(r"^בבקשה[, ]+","",q)
     q=re.sub(r"[, ]+בבקשה$","",q)
+    # Bound the grammar to explicit command wrappers; never infer a device or action.
+    q=re.sub(r"^(?:אתה יכול|את יכולה|אפשר|תוכל|תוכלי)(?: בבקשה)? ", "תוכל ", q)
     action=None;target=None
     # Polite infinitives are accepted only after an explicit request.
     cmd=re.fullmatch(r"(?:תוכל |תוכלי )?("+ "|".join(HOME_VERBS)+r") (?:את )?(.+)",q)

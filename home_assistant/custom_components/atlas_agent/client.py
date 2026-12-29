@@ -1,5 +1,6 @@
 """Small testable private Atlas HTTP client for the HA conversation adapter."""
 import hashlib
+import secrets
 from urllib.parse import urlsplit
 import asyncio
 import aiohttp
@@ -31,7 +32,7 @@ class AtlasClient:
             return result
 
     async def ask(self,text,conversation_id,device_id):
-        session=hashlib.sha256((str(device_id)+":"+str(conversation_id)).encode()).hexdigest()
+        session=hashlib.sha256((str(device_id)+":"+str(conversation_id)).encode()).hexdigest() if device_id and conversation_id else secrets.token_hex(32)
         headers={**self.headers(),"X-Atlas-Session":session}
         async with self.session.post(self.url+"/v1/chat",headers=headers,json={"text":text,"use_memory":False},allow_redirects=False,timeout=aiohttp.ClientTimeout(total=40)) as r:
             r.raise_for_status()

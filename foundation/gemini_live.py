@@ -30,7 +30,9 @@ def wav(pcm):
 
 
 def live_complete(text,model,key,system,connector=connect,*,emit_audio=None,cancelled=lambda:False,ephemeral=False):
-    deadline=time.monotonic()+22
+    start=time.monotonic()
+    deadline=start+22
+    first_audio_deadline=start+7
     url="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?"+urlencode({"key":key})
     if ephemeral:
         url="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?"+urlencode({"access_token":key})
@@ -38,7 +40,7 @@ def live_complete(text,model,key,system,connector=connect,*,emit_audio=None,canc
     def receive(ws):
         while True:
             if cancelled():raise TurnCancelled()
-            remaining=deadline-time.monotonic()
+            remaining=(deadline if audio else min(deadline,first_audio_deadline))-time.monotonic()
             if remaining<=0:raise Unavailable("Gemini Live timed out")
             try:
                 message=json.loads(ws.recv(timeout=min(remaining,.25) if emit_audio else remaining))

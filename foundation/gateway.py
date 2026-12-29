@@ -10,7 +10,7 @@ def gateway_providers(token,assistant_name="אטלס",client=None,live=live_comp
     system=SYSTEM.replace("אתה אטלס","אתה "+assistant_name)
     def post(path,**kwargs):
         try:
-            with httpx.Client(timeout=18,follow_redirects=False,trust_env=False) as default:
+            with httpx.Client(timeout=4 if path=="" else 12,follow_redirects=False,trust_env=False) as default:
                 r=(client or default).post(BASE+path,headers={"Authorization":"Bearer "+token},**kwargs)
                 if not r.is_success:raise failure(r.status_code)
                 data=r.json()

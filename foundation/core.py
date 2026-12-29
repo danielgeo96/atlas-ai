@@ -152,11 +152,14 @@ class Router:
             raise ValueError('Duplicate provider name')
         self.usage = usage
 
-    def ask(self, text: str, *, emit_audio=None, cancelled=lambda: False) -> Answer:
+    def ask(self, text: str, *, emit_audio=None, cancelled=lambda: False, prefer_text=False) -> Answer:
         text = text.strip()
         if not text or len(text) > 4000:
             raise ValueError('Message must contain 1–4000 characters')
-        for provider in self.providers:
+        # Text-only turns (including HA Assist) should not wait for a native audio session.
+        # Retain configured order within each group and keep native audio as fallback.
+        providers = sorted(self.providers, key=lambda p: p.native_audio) if prefer_text else self.providers
+        for provider in providers:
             if cancelled(): raise TurnCancelled()
             ticket = self.usage.reserve(provider)
             if ticket is None:

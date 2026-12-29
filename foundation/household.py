@@ -42,15 +42,20 @@ class CityWeather:
         self.token=token;self.home_city=home_city;self.client=client
     def intent(self,text):
         q=" ".join(text.strip().rstrip("?!.,").split())
-        q=re.sub(r"^(?:תגיד לי|תוכל להגיד לי) ","",q)
+        q=re.sub(r"^(?:תגיד לי|תאמר לי|תבדוק לי|תוכל להגיד לי|אתה יכול להגיד לי|אתה יכול לבדוק לי|אפשר לדעת) ","",q)
         m=re.fullmatch(r"(?:(?:מה|איך) (?:יהיה |הולך להיות )?(?:ה)?מזג (?:ה)?אוו?יר|מה התחזית|(?:האם )?יהיה גשם)(?: (.*))?",q)
         if not m:return None
         rest=m[1] or ""
-        day="tomorrow" if "מחר" in rest.split() else "today"
+        days=[part for part in rest.split() if part in ("היום","מחר","עכשיו","והיום","ומחר","ועכשיו")]
+        if len(days)>1:return "בחר יום אחד: היום או מחר."
+        day="tomorrow" if "מחר" in days else "today"
         rest=re.sub(r"\b(?:היום|מחר|עכשיו)\b","",rest).strip()
         city=rest[1:].strip() if rest.startswith("ב") else self.home_city if not rest else ""
         if not city or not re.fullmatch(r"[^\W\d_][\w .׳'״-]{0,49}",city) or any(c.isdigit() or c=="_" for c in city):
             return "באיזו עיר לבדוק את התחזית להיום או למחר?"
+        # Normalize common Hebrew transcription variants for this public city only.
+        if re.fullmatch(r"פתח (?:תקוויה|תיקווה|תקוה|תקווה|תיקוה)",city):
+            city="פתח תקווה"
         try:
             with httpx.Client(timeout=12,follow_redirects=False,trust_env=False) as default:
                 r=(self.client or default).post(WEATHER_URL,headers={"Authorization":"Bearer "+self.token},json={"city":city,"day":day})
